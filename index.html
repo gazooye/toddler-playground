@@ -122,11 +122,15 @@
             } catch (e) {}
         }
 
+        let lastClack = 0;
         function playClackSound(speed) {
             try {
                 ensureAudio();
                 const volume = Math.min(0.45, Math.max(0.03, speed * 0.025));
                 if (volume < 0.035) return;
+                const t = performance.now();
+                if (t - lastClack < 30) return; // a shake makes many hits at once
+                lastClack = t;
                 const osc = audioCtx.createOscillator();
                 const gain = audioCtx.createGain();
                 osc.type = 'triangle';
@@ -140,6 +144,13 @@
                 osc.start();
                 osc.stop(audioCtx.currentTime + 0.055);
             } catch (e) {}
+        }
+
+        let lastBuzz = 0;
+        function wallHit(speed) {
+            playClackSound(speed);
+            const t = performance.now();
+            if (speed > 12 && t - lastBuzz > 120) { lastBuzz = t; triggerHaptic(15); }
         }
 
         function playFireworkSound() {
@@ -216,30 +227,31 @@
             triggerHaptic([35, 45, 55]);
         }
 
-        // Gravity State & Fallback Manual Tilt (when dragging background)
-        let gravX = 0;
-        let gravY = 0;
+        // ---- What a toy inside the "box" feels ----
+        // The raw sensor reading is split in two:
+        //   gravX/gravY   = slow part (tilt / gravity), in g
+        //   shakeX/shakeY = fast part (the phone being moved/shaken), in g
+        // The fast part gets a much bigger gain, so a shake throws toys off the floor
+        // instead of being clamped and smoothed away.
+        let gravX = 0, gravY = 0;
+        let shakeX = 0, shakeY = 0;
+        let shakeSumX = 0, shakeSumY = 0, shakeSamples = 0;
+        let baseX = 0, baseY = 0, baseInit = false;
         let sensorsActive = false;
         let manualTiltMode = false;
 
-        function applyGravitySample(rawGx, rawGy) {
+        const TILT_GAIN = 0.75;       // px/frame² per 1 g of tilt
+        const SHAKE_GAIN = 3.5;       // px/frame² per 1 g of shake (raise for wilder throws)
+        const SHAKE_DEADZONE = 0.06;  // g, ignores hand tremor so toys rest calmly
+        const GRAVITY_FOLLOW = 0.06;  // how fast the "tilt" estimate follows the sensor (lower = more shake passes through)
+        const MAX_SPEED = 38;         // px/frame
+
+        function toScreen(rawGx, rawGy) {
             const angle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
-            let sx = rawGx;
-            let sy = rawGy;
-
-            if (angle === 90) {
-                sx = -rawGy; sy = rawGx;
-            } else if (angle === -90 || angle === 270) {
-                sx = rawGy; sy = -rawGx;
-            } else if (angle === 180) {
-                sx = -rawGx; sy = -rawGy;
-            }
-
-            sx = Math.max(-1, Math.min(1, sx));
-            sy = Math.max(-1, Math.min(1, sy));
-
-            gravX = gravX * 0.72 + sx * 0.28;
-            gravY = gravY * 0.72 + sy * 0.28;
+            if (angle === 90) return [-rawGy, rawGx];
+            if (angle === -90 || angle === 270) return [rawGy, -rawGx];
+            if (angle === 180) return [-rawGx, -rawGy];
+            return [rawGx, rawGy];
         }
 
         function handleDeviceMotion(event) {
@@ -247,16 +259,48 @@
             if (!acc || acc.x === null || acc.y === null) return;
             const G = 9.81;
             sensorsActive = true;
+            manualTiltMode = false;
+
+            // Full felt acceleration, NOT clamped: a shake can easily reach 2-3 g
+            const [fx, fy] = toScreen(-acc.x / G, acc.y / G);
+            if (!baseInit) { baseX = fx; baseY = fy; baseInit = true; }
+
+            // Slow-moving estimate = gravity/tilt; what's left over = shake
+            baseX += (fx - baseX) * GRAVITY_FOLLOW;
+            baseY += (fy - baseY) * GRAVITY_FOLLOW;
+            gravX = Math.max(-1, Math.min(1, baseX));
+            gravY = Math.max(-1, Math.min(1, baseY));
+
+            shakeSumX += fx - baseX;
+            shakeSumY += fy - baseY;
+            shakeSamples++;
+
             hud.innerText = `Motion: X${acc.x.toFixed(1)} Y${acc.y.toFixed(1)}`;
-            applyGravitySample(-acc.x / G, acc.y / G);
+        }
+
+        // Called once per frame: averages the sensor samples received since the last frame
+        function consumeShake() {
+            if (shakeSamples > 0) {
+                const sx = shakeSumX / shakeSamples;
+                const sy = shakeSumY / shakeSamples;
+                shakeSumX = 0; shakeSumY = 0; shakeSamples = 0;
+                const m = Math.hypot(sx, sy);
+                const keep = m > SHAKE_DEADZONE ? (m - SHAKE_DEADZONE) / m : 0;
+                shakeX = sx * keep;
+                shakeY = sy * keep;
+            } else {
+                shakeX *= 0.5; shakeY *= 0.5;
+            }
         }
 
         function handleDeviceOrientation(event) {
-            if (sensorsActive) return;
+            if (baseInit) return; // devicemotion is working, it's better
             if (event.beta === null || event.gamma === null) return;
             sensorsActive = true;
             hud.innerText = `Orient: B${event.beta.toFixed(0)} G${event.gamma.toFixed(0)}`;
-            applyGravitySample(Math.sin((event.gamma * Math.PI)/180), Math.sin((event.beta * Math.PI)/180));
+            const [sx, sy] = toScreen(Math.sin((event.gamma * Math.PI)/180), Math.sin((event.beta * Math.PI)/180));
+            gravX = gravX * 0.72 + sx * 0.28;
+            gravY = gravY * 0.72 + sy * 0.28;
         }
 
         async function requestSensorPermissions() {
@@ -303,12 +347,12 @@
                 this.scale = 1;
             }
 
-            updatePhysics() {
+            // k = fraction of a 60 fps frame this step covers (keeps speed the same on 90/120 Hz phones)
+            updatePhysics(k) {
                 if (this.activePointerId !== null) return;
 
-                const GRAVITY_ACCEL = 0.75;
-                const fx = gravX * GRAVITY_ACCEL;
-                const fy = gravY * GRAVITY_ACCEL;
+                const fx = gravX * TILT_GAIN + shakeX * SHAKE_GAIN;
+                const fy = gravY * TILT_GAIN + shakeY * SHAKE_GAIN;
                 const forceMag = Math.hypot(fx, fy);
                 const speed = Math.hypot(this.vx, this.vy);
 
@@ -319,26 +363,32 @@
                 if (speed < 0.08 && forceMag < STATIC_FRICTION_THRESHOLD) {
                     this.vx = 0; this.vy = 0; this.angularVelocity = 0;
                 } else {
-                    this.vx += fx;
-                    this.vy += fy;
-                    const newSpeed = Math.hypot(this.vx, this.vy);
+                    this.vx += fx * k;
+                    this.vy += fy * k;
+                    let newSpeed = Math.hypot(this.vx, this.vy);
+                    if (newSpeed > MAX_SPEED) {
+                        this.vx *= MAX_SPEED / newSpeed;
+                        this.vy *= MAX_SPEED / newSpeed;
+                        newSpeed = MAX_SPEED;
+                    }
                     if (newSpeed > 0) {
-                        const decel = Math.min(newSpeed, KINETIC_FRICTION_DECEL);
+                        const decel = Math.min(newSpeed, KINETIC_FRICTION_DECEL * k);
                         this.vx -= (this.vx / newSpeed) * decel;
                         this.vy -= (this.vy / newSpeed) * decel;
                     }
-                    this.vx *= AIR_DAMPING;
-                    this.vy *= AIR_DAMPING;
+                    const damp = Math.pow(AIR_DAMPING, k);
+                    this.vx *= damp;
+                    this.vy *= damp;
 
                     if (Math.hypot(this.vx, this.vy) < 0.06 && forceMag < STATIC_FRICTION_THRESHOLD) {
                         this.vx = 0; this.vy = 0;
                     }
                 }
 
-                this.x += this.vx;
-                this.y += this.vy;
-                this.angle += this.angularVelocity;
-                this.angularVelocity *= 0.96;
+                this.x += this.vx * k;
+                this.y += this.vy * k;
+                this.angle += this.angularVelocity * k;
+                this.angularVelocity *= Math.pow(0.96, k);
 
                 const restitution = 0.78;
                 const minX = RAIL_MARGIN + this.radius;
@@ -348,24 +398,24 @@
 
                 if (this.x < minX) {
                     this.x = minX;
-                    if (this.vx < -0.6) playClackSound(Math.abs(this.vx));
+                    if (this.vx < -0.6) wallHit(Math.abs(this.vx));
                     this.vx = -this.vx * restitution;
                     this.angularVelocity += this.vy * 0.002;
                 } else if (this.x > maxX) {
                     this.x = maxX;
-                    if (this.vx > 0.6) playClackSound(Math.abs(this.vx));
+                    if (this.vx > 0.6) wallHit(Math.abs(this.vx));
                     this.vx = -this.vx * restitution;
                     this.angularVelocity -= this.vy * 0.002;
                 }
 
                 if (this.y < minY) {
                     this.y = minY;
-                    if (this.vy < -0.6) playClackSound(Math.abs(this.vy));
+                    if (this.vy < -0.6) wallHit(Math.abs(this.vy));
                     this.vy = -this.vy * restitution;
                     this.angularVelocity -= this.vx * 0.002;
                 } else if (this.y > maxY) {
                     this.y = maxY;
-                    if (this.vy > 0.6) playClackSound(Math.abs(this.vy));
+                    if (this.vy > 0.6) wallHit(Math.abs(this.vy));
                     this.vy = -this.vy * restitution;
                     this.angularVelocity += this.vx * 0.002;
                 }
@@ -675,11 +725,15 @@
             drawGravityIndicator();
         }
 
-        function animate() {
+        let lastFrame = performance.now();
+        function animate(now) {
+            const k = Math.min(2, Math.max(0.25, (now - lastFrame) / 16.67));
+            lastFrame = now;
             drawTable();
-            const subSteps = 2;
+            consumeShake();
+            const subSteps = 3; // fast throws need small steps so toys don't pass through each other
             for (let s = 0; s < subSteps; s++) {
-                toys.forEach(toy => { if (s === 0) toy.updatePhysics(); });
+                toys.forEach(toy => toy.updatePhysics(k / subSteps));
                 resolveCollisions();
             }
             toys.forEach(toy => toy.draw());
@@ -690,7 +744,7 @@
             }
             requestAnimationFrame(animate);
         }
-        animate();
+        requestAnimationFrame(animate);
 
         // Button action
         const fsBtn = document.getElementById('fullscreen-btn');
