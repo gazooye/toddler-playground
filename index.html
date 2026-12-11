@@ -118,6 +118,8 @@ const CFG = {
     DRAG_MAX_SPEED: 2600,
     HELD_MASS_FACTOR: 5,    // a dragged toy pushes like it's 5x heavier (never infinitely)
     SOLVER_ITERS: 6,
+    COIN_FLAT_ZONE: 0.25,   // held within this share of the radius: the coin stays flat
+    COIN_EDGE_ZONE: 0.75,   // held beyond this share: it hangs vertically (in between: a matching angle)
     HANG_STIFF: 150,        // how firmly a held coin returns to its hanging angle
     HANG_DAMP: 17,          // how quickly its swinging dies down (higher = less wobble)
 };
@@ -794,6 +796,15 @@ function discSupport(c, nx, ny, nz) {
 
 // Separating-axis test between two coins. Unlike the rim samples it can't miss a crossing,
 // a deep overlap or a fast coin about to pass through another, so coins can't get stuck inside each other.
+// the point of a coin furthest along a direction (offset from its center). For a direction almost
+// straight through its face it's the middle of that face; as the coin tips it moves out to the low rim.
+function discSupportPoint(c, ux, uy, uz) {
+    const a = c.ax, k = ux * a[0] + uy * a[1] + uz * a[2], s = k >= 0 ? 1 : -1;
+    const px = ux - k * a[0], py = uy - k * a[1], pz = uz - k * a[2], pl = Math.hypot(px, py, pz);
+    const rad = pl > 1e-6 ? c.r * Math.min(1, Math.max(0, (pl - 0.02) / 0.13)) / pl : 0;   // no jitter when nearly flat
+    return [px * rad + s * c.t * a[0], py * rad + s * c.t * a[1], pz * rad + s * c.t * a[2]];
+}
+
 function coinSAT(a, b) {
     const d = [b.x - a.x, b.y - a.y, b.z - a.z];
     const axes = [a.ax, b.ax];
@@ -829,8 +840,18 @@ function coinCoin(C, a, b) {
     rimIntoCoin(C, b, a, Math.abs(n[0] * a.ax[0] + n[1] * a.ax[1] + n[2] * a.ax[2]) > 0.7);
     const rims = C.length - start;
     for (let i = start; i < C.length; i++) { C[i].w = 0.5 / rims; C[i].mute = i > start; }
-    // one extra push through the centers along the best separating direction (no twisting)
-    const c = addC(C, a, b, sat.n[0], sat.n[1], sat.n[2], [0, 0, 0], [0, 0, 0], sat.pen, MU.cc, BOUNCE.coin, 'pair');
+    // one extra push along the best separating direction, applied where the coins really touch
+    // (pushing through the centers held tilted coins up without letting them tip over)
+    const sa = discSupportPoint(a, n[0], n[1], n[2]), sb = discSupportPoint(b, -n[0], -n[1], -n[2]);
+    const px = (a.x + sa[0] + b.x + sb[0]) / 2, py = (a.y + sa[1] + b.y + sb[1]) / 2, pz = (a.z + sa[2] + b.z + sb[2]) / 2;
+    // coins lying (nearly) parallel: push through the centers, which keeps flat stacks calm;
+    // tilted against each other (from ~3° to ~10°): move the push out to where they really touch
+    const relTilt = Math.acos(Math.min(1, Math.abs(a.ax[0] * b.ax[0] + a.ax[1] * b.ax[1] + a.ax[2] * b.ax[2])));
+    // ...and only once they're resting on each other, not during the bump of landing (that made hard drops skid)
+    const vn = Math.abs((b.vx - a.vx) * n[0] + (b.vy - a.vy) * n[1] + (b.vz - a.vz) * n[2]);
+    const w = Math.min(1, Math.max(0, (relTilt - 0.05) / 0.12)) * Math.min(1, Math.max(0, (250 - vn) / 150));
+    const c = addC(C, a, b, n[0], n[1], n[2], [(px - a.x) * w, (py - a.y) * w, (pz - a.z) * w],
+                   [(px - b.x) * w, (py - b.y) * w, (pz - b.z) * w], sat.pen, MU.cc, BOUNCE.coin, 'pair');
     c.w = rims ? 0.5 : 1; c.mute = rims > 0;
 }
 
@@ -1062,7 +1083,10 @@ function step(h) {
             // spring holds that angle, so it swings when you move it and settles quickly.
             let tz = pz;
             if (!planar) {
-                const L = b.held.local, d = Math.hypot(L[0], L[1]), f = Math.min(1, d / (0.9 * b.r));
+                // three zones: near the middle -> flat, near the edge -> hanging straight down,
+                // in between -> an angle that grows steadily with the distance from the middle
+                const L = b.held.local, d = Math.hypot(L[0], L[1]);
+                const f = Math.min(1, Math.max(0, (d / b.r - CFG.COIN_FLAT_ZONE) / (CFG.COIN_EDGE_ZONE - CFG.COIN_FLAT_ZONE)));
                 const th = f * Math.PI / 2 * 0.97;   // just short of vertical, so it always hangs toward the same side
                 // hold the spot low enough that the part of the coin beyond the finger, which tilts up,
                 // stays clear of the glass (otherwise the glass would stop the tilt)

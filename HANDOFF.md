@@ -1,0 +1,61 @@
+# Toddler Playground — handoff
+
+A single-file web toy (`index.html`) for a 1-year-old: a phone-sized "box" of marbles and coins on green felt that reacts to tilting and shaking the phone. Goal: calm, tactile, short sessions — not a screen-time hook.
+
+Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v20**.
+
+## Hosting
+
+- Must be served over **https** (or `http://localhost`) — motion sensors are blocked otherwise, and blocked inside Claude artifact previews.
+- Plan: **GitHub Pages** from this repo (Settings › Pages › Deploy from branch `main` / root). File must be named `index.html`.
+- Netlify was tried (site `papaya-gaufre-822110`); its free plan's credits ran out, so it's being dropped.
+- Android lock-down for the child: Android **App pinning** + Do Not Disturb; the game's Full screen button also locks rotation.
+
+## Features (as built)
+
+**Rendering**
+- 3 stacked canvases: `bg` (2D felt table + hole, redrawn only when dirty), `gl` (WebGL toys), `fx` (2D fireworks, hold rings; receives input).
+- One WebGL program, per-toy quads. Fragment shader modes: 0 unused, 1 opaque veined swirl, 2 aventurine (sparkle flakes), 3 pearl, 4 cat's eye (ray-marched glass vanes), 5 clear swirl with gold flecks, 6 coin (ray-cast thin cylinder: heads = flower, tails = star, reeded edge), 7 felt shadow pass.
+- **Ray-traced shadows**: felt pixels and toy surfaces trace toward the light against all toys (spheres + tilted discs), soft penumbra, glass casts lighter shadows; felt gets contact darkening (AO).
+- **Light comes from "up" = opposite of gravity** (rain-like), smoothed.
+- **Adaptive resolution**: WebGL canvas pixel density follows frame drops (learns refresh rate, steps 0.85× down / 1.07× up, remembers failed ceiling). Readout in menu.
+- Toys: 8 marbles (2 cat's eye, 1 clear swirl, 2 aventurine, 1 veined swirl, 1 pearl, 1 larger "shooter") + 3 coins (gold, silver, copper).
+
+**Physics** (`step()`, 240 Hz substeps)
+- Coordinates: x right, y down, **z into the screen**; felt at `z = D`, screen glass at `z = 0`. `D` = box depth.
+- Two modes (menu): **Realistic 3D** (default) — full 3D, toys stack/overlap, marbles roll with real friction, coins are free rigid discs that can tilt/roll/flip; **Planar** — every toy pinned to the felt, rotation only about the screen normal, 2D circle contacts.
+- Sequential-impulse solver with speculative contacts (`MARGIN`), Coulomb friction, restitution, then positional projection that never adds energy, plus a **sleep** system (jiggling toys freeze, wake when pushes stop cancelling).
+- Coins: rim sample points (12 per rim) + a **separating-axis test** (`coinSAT`) per coin pair. Face-to-face stacks push through the face (`faceOnly`). The SAT push acts through centers for parallel coins / during impacts, and at the real touching point (`discSupportPoint`) when coins rest tilted against each other — this is what makes tilted coins fall flat.
+- **Hole** in the felt (draggable, position saved; default near the top, size = % of coin width, default 88%): rim-edge contacts, tube walls, toys fully below the felt are removed (`fallen`), with a sinking fade. A coin larger than the hole physically cannot pass — that's expected.
+- Long-press on empty felt → a fallen toy pops back there (fill ring, repeats every 0.45 s).
+- Sensors: `devicemotion` split into slow tilt (low-pass) + fast shake (high-pass, boosted, dead-zone). Axis sign auto-detected (iOS reports inverted values vs Android). iOS needs `DeviceMotionEvent.requestPermission()` from a tap — single request, status shown in the HUD; iPad was still refusing (Safari caches denials; untested since).
+- Fallback: drag the felt to tilt when sensors are unavailable.
+
+**Interaction**
+- Tap empty felt → firework. Drag toys (multi-touch).
+- **Coins are grabbed at the touched point**, lifted near the glass, and hang by a damped spring: 3 zones — within 25% of radius → flat, beyond 75% → vertical, in between → proportional angle. Grip stops spin about the coin's own axis.
+- **Marbles**: grabbed near the middle → lifted and carried; grabbed > 45% of radius while on the felt → rolled along the felt (can roll into the hole).
+- Dragged toys push others with finite extra mass (no explosions).
+
+**Sound** (Web Audio, all soft/low-passed): marble/coin/cushion knocks, felt drop thud, glass tap, rolling rumble + coin slide hush (continuous, speed-driven), falling whistle + distant bump, pop-back bloop, fireworks. Voice limiter. Light haptics.
+
+**Menu (⚙, saved in localStorage `toddlerPlayground.v10`)**: Mode, Size (100% = 2× the original), Gravity (default 25%), Shake strength (220%), Box depth (2.2 marble widths), Hole size, Rendering readout, Full screen toggle.
+
+**Viewport**: canvases sized to `visualViewport` in px (not `100vh`, which hid the bottom under Chrome's toolbar).
+
+## Tuning constants (top of script, `CFG`, `MU`, `BOUNCE`)
+
+`SHAKE_DEADZONE`, `GRAVITY_FOLLOW`, `MAX_SPEED`, `ROLL_RESIST`, `ROLL_STICK`, `COIN_STATIC/KINETIC` (planar), `DRAG_STIFFNESS`, `ROLL_GRAB` (0.45), `HELD_MASS_FACTOR`, `COIN_FLAT_ZONE` (0.25), `COIN_EDGE_ZONE` (0.75), `HANG_STIFF` (150), `HANG_DAMP` (17), friction pairs `MU` (incl. `lip` for the hole edge), restitution `BOUNCE`.
+
+## How it was tested
+
+Headless Chrome via Playwright with SwiftShader WebGL (`--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`). A debug hook `window.__toy` exposes `bodies`, `fallen`, `hole`, `S` (settings), `RES`, `setGrav(x,y,z)`, `setMode(planar)`, `grav`, `motion`, `D`. Tests placed toys directly (careful: never overlap toys in setup — that caused false alarms) and/or drove the mouse, then checked positions, tilt (`acos(|ax.z|)`), fallen counts, frame rate. Scenarios covered: coin stacking (flat/tilted/hard drops, 3-coin tower), coins over the hole (no snapping), marbles into the hole, hang angles per grab zone, wobble damping, rolling marbles, drag-ramming into piles, shaking, adaptive resolution, iOS sign flip.
+
+## Open ideas / not done
+
+- Coin slot (piggy-bank style) instead of / in addition to the round hole, so coins can drop in edge-first.
+- Clear glass marbles show plain felt through them (no refraction of other toys).
+- Keyboard Lock in full screen for Chromebook.
+- PWA manifest (`display: fullscreen`, `orientation: portrait`) for home-screen install.
+- Auto fade-out after N minutes to keep sessions short.
+- iPad motion permission still unverified on a real device.
