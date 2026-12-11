@@ -1,768 +1,1014 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Toddler Playground</title>
-    <style>
-        * {
-            box-sizing: border-box;
-            user-select: none;
-            -webkit-user-select: none;
-            -webkit-touch-callout: none;
-        }
-        html, body {
-            margin: 0;
-            padding: 0;
-            width: 100%;
-            height: 100%;
-            overflow: hidden;
-            background: #14281d;
-            touch-action: none;
-            overscroll-behavior: none;
-        }
-        canvas {
-            display: block;
-            width: 100vw;
-            height: 100vh;
-        }
-        #ui-overlay {
-            position: absolute;
-            top: 20px;
-            left: 20px;
-            right: 20px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            z-index: 10;
-            pointer-events: none;
-        }
-        .hud-box {
-            background: rgba(0, 0, 0, 0.55);
-            color: #a8dadc;
-            padding: 10px 16px;
-            font-family: monospace;
-            font-size: 13px;
-            border-radius: 12px;
-            backdrop-filter: blur(4px);
-            border: 1px solid rgba(255, 255, 255, 0.15);
-            pointer-events: auto;
-        }
-        #fullscreen-btn {
-            background: rgba(255, 255, 255, 0.22);
-            color: white;
-            border: 2px solid rgba(255, 255, 255, 0.35);
-            padding: 12px 20px;
-            font-size: 16px;
-            font-weight: 600;
-            border-radius: 30px;
-            cursor: pointer;
-            backdrop-filter: blur(5px);
-            pointer-events: auto;
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Toddler Playground</title>
+<style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    html, body {
+        margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+        background: #123b28; touch-action: none; overscroll-behavior: none;
+    }
+    canvas { position: absolute; left: 0; top: 0; width: 100vw; height: 100vh; display: block; }
+    #fx { z-index: 3; }
+    #ui-overlay {
+        position: absolute; top: 22px; left: 22px; right: 22px; z-index: 10;
+        display: flex; justify-content: space-between; align-items: center; gap: 8px;
+        pointer-events: none;
+    }
+    .hud-box {
+        background: rgba(0, 0, 0, 0.45); color: #cfe8dc; padding: 8px 12px;
+        font: 12px monospace; border-radius: 12px; pointer-events: auto;
+    }
+    .btns { display: flex; gap: 8px; }
+    .btn {
+        background: rgba(255, 255, 255, 0.18); color: white; border: 2px solid rgba(255, 255, 255, 0.3);
+        padding: 10px 14px; font: 600 14px system-ui, sans-serif; border-radius: 24px;
+        cursor: pointer; pointer-events: auto;
+    }
+</style>
 </head>
 <body>
 
-    <div id="ui-overlay">
-        <div id="hud" class="hud-box">Sensor: Tap Grant Access</div>
-        <button id="fullscreen-btn">Grant Sensor Access & Play</button>
+<canvas id="bg"></canvas>
+<canvas id="gl"></canvas>
+<canvas id="fx"></canvas>
+
+<div id="ui-overlay">
+    <div id="hud" class="hud-box">Tap Play for sensors</div>
+    <div class="btns">
+        <button id="mode-btn" class="btn">Planar</button>
+        <button id="fullscreen-btn" class="btn">Play!</button>
     </div>
+</div>
 
-    <canvas id="playground"></canvas>
+<script>
+{
+// =====================================================================
+//  TUNING
+// =====================================================================
+const CFG = {
+    GRAVITY_SCALE: 0.6,     // 1 = real-world speed for marbles this size; lower = calmer
+    SHAKE_BOOST: 2.2,       // shakes push this much harder than in reality ("light" toys)
+    SHAKE_DEADZONE: 0.06,   // g, ignores hand tremor
+    GRAVITY_FOLLOW: 0.06,   // how fast the tilt estimate follows the sensor
+    MAX_SPEED: 3200,        // px/s
+    MARBLE_GRIP: 0.2,       // glass skidding on felt (only while it isn't rolling cleanly)
+    ROLL_RESIST: 0.012,     // felt rolling resistance (as a fraction of g)
+    ROLL_STICK: 0.02,       // tilt (g) below which a resting marble stays put
+    COIN_STATIC: 0.30,      // tilt (g) needed to start a coin sliding
+    COIN_KINETIC: 0.22,     // sliding friction of a coin on felt
+    WALL_BOUNCE: 0.5,       // soft cushions
+    MARBLE_BOUNCE: 0.85,
+    COIN_BOUNCE: 0.5,
+    CONTACT_FRICTION: 0.08, // rub between touching objects (makes them spin)
+    DRAG_STIFFNESS: 28,     // how tightly a dragged toy follows the finger
+    DRAG_MAX_SPEED: 2600,
+    HELD_MASS_FACTOR: 5,    // a dragged toy pushes like it's 5x heavier (not infinitely)
+};
+const FELT = [0.13, 0.40, 0.27];
 
-    <script>
-        const canvas = document.getElementById('playground');
-        const ctx = canvas.getContext('2d');
-        const hud = document.getElementById('hud');
+// =====================================================================
+//  CANVASES
+// =====================================================================
+const bgC = document.getElementById('bg');
+const glC = document.getElementById('gl');
+const fxC = document.getElementById('fx');
+const bg = bgC.getContext('2d');
+const fx = fxC.getContext('2d');
+const hud = document.getElementById('hud');
 
-        let width = window.innerWidth;
-        let height = window.innerHeight;
-        const RAIL_MARGIN = 26;
+let W = innerWidth, H = innerHeight, DPR = 1;
+const RAIL = 16;
+const R0 = Math.max(18, Math.min(40, Math.min(W, H) * 0.062)); // marble radius, px
+const PX_PER_G = 9.81 * (R0 / 0.008);  // R0 px == 8 mm (a 16 mm marble)
+let tableC = null;
 
-        function resize() {
-            width = window.innerWidth;
-            height = window.innerHeight;
-            canvas.width = width * window.devicePixelRatio;
-            canvas.height = height * window.devicePixelRatio;
-            ctx.setTransform(1, 0, 0, 1, 0, 0);
-            ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+function buildTable() {
+    tableC = document.createElement('canvas');
+    tableC.width = Math.round(W * DPR); tableC.height = Math.round(H * DPR);
+    const t = tableC.getContext('2d');
+    t.scale(DPR, DPR);
+    const g = t.createRadialGradient(W / 2, H * 0.45, 0, W / 2, H / 2, Math.hypot(W, H) * 0.6);
+    g.addColorStop(0, '#2f7d55'); g.addColorStop(1, '#1a5236');
+    t.fillStyle = g; t.fillRect(0, 0, W, H);
+
+    // felt grain
+    const n = document.createElement('canvas'); n.width = n.height = 96;
+    const nc = n.getContext('2d'); const id = nc.createImageData(96, 96);
+    for (let i = 0; i < 96 * 96; i++) {
+        const v = Math.random() < 0.5 ? 0 : 255;
+        id.data[i * 4] = id.data[i * 4 + 1] = id.data[i * 4 + 2] = v;
+        id.data[i * 4 + 3] = 10 + Math.random() * 14;
+    }
+    nc.putImageData(id, 0, 0);
+    t.fillStyle = t.createPattern(n, 'repeat'); t.fillRect(0, 0, W, H);
+
+    // shadow under the cushion lips
+    const S = 14;
+    const sh = (x0, y0, x1, y1, rx, ry, rw, rh) => {
+        const gr = t.createLinearGradient(x0, y0, x1, y1);
+        gr.addColorStop(0, 'rgba(0,0,0,0.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+        t.fillStyle = gr; t.fillRect(rx, ry, rw, rh);
+    };
+    sh(0, RAIL, 0, RAIL + S, 0, RAIL, W, S);
+    sh(0, H - RAIL, 0, H - RAIL - S, 0, H - RAIL - S, W, S);
+    sh(RAIL, 0, RAIL + S, 0, RAIL, 0, S, H);
+    sh(W - RAIL, 0, W - RAIL - S, 0, W - RAIL - S, 0, S, H);
+
+    // soft cushions
+    const rail = (pts, x0, y0, x1, y1) => {
+        const gr = t.createLinearGradient(x0, y0, x1, y1);
+        gr.addColorStop(0, '#0c2e1f'); gr.addColorStop(0.65, '#1d5a3d'); gr.addColorStop(1, '#3c8c63');
+        t.fillStyle = gr; t.beginPath(); t.moveTo(pts[0], pts[1]);
+        for (let i = 2; i < pts.length; i += 2) t.lineTo(pts[i], pts[i + 1]);
+        t.closePath(); t.fill();
+    };
+    rail([0, 0, W, 0, W - RAIL, RAIL, RAIL, RAIL], 0, 0, 0, RAIL);
+    rail([0, H, W, H, W - RAIL, H - RAIL, RAIL, H - RAIL], 0, H, 0, H - RAIL);
+    rail([0, 0, RAIL, RAIL, RAIL, H - RAIL, 0, H], 0, 0, RAIL, 0);
+    rail([W, 0, W - RAIL, RAIL, W - RAIL, H - RAIL, W, H], W, 0, W - RAIL, 0);
+    t.strokeStyle = 'rgba(255,255,255,0.10)'; t.lineWidth = 1;
+    t.strokeRect(RAIL + 0.5, RAIL + 0.5, W - 2 * RAIL - 1, H - 2 * RAIL - 1);
+}
+
+function resize() {
+    W = innerWidth; H = innerHeight;
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    for (const c of [bgC, glC, fxC]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
+    bg.setTransform(DPR, 0, 0, DPR, 0, 0);
+    fx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    buildTable();
+    if (typeof bodies !== 'undefined') bodies.forEach(clampToBox);
+}
+
+// =====================================================================
+//  AUDIO (soft, velvety, synthesized)
+// =====================================================================
+let actx = null, master = null;
+let rollGain, rollFilt, rollLfo, slideGain;
+let voiceTimes = [];
+
+function ensureAudio() {
+    if (!actx) {
+        try { actx = new (window.AudioContext || window.webkitAudioContext)(); buildAudio(); }
+        catch (e) { actx = null; return; }
+    }
+    if (actx.state === 'suspended') actx.resume();
+}
+
+function buildAudio() {
+    const comp = actx.createDynamicsCompressor();
+    comp.threshold.value = -20; comp.knee.value = 18; comp.ratio.value = 3;
+    comp.attack.value = 0.004; comp.release.value = 0.2;
+    const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3800; lp.Q.value = 0.4;
+    master = actx.createGain(); master.gain.value = 0.9;
+    master.connect(lp); lp.connect(comp); comp.connect(actx.destination);
+
+    const sr = actx.sampleRate, len = sr * 2;
+    const brown = actx.createBuffer(1, len, sr), white = actx.createBuffer(1, len, sr);
+    const bd = brown.getChannelData(0), wd = white.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        last = (last + 0.02 * w) / 1.02; bd[i] = last * 3.5; wd[i] = w * 0.5;
+    }
+
+    // Rolling on felt: low rumble, gently "grainy"
+    const rs = actx.createBufferSource(); rs.buffer = brown; rs.loop = true;
+    rollFilt = actx.createBiquadFilter(); rollFilt.type = 'bandpass'; rollFilt.frequency.value = 220; rollFilt.Q.value = 0.9;
+    const am = actx.createGain(); am.gain.value = 0.7;
+    rollLfo = actx.createOscillator(); rollLfo.frequency.value = 14;
+    const lfoG = actx.createGain(); lfoG.gain.value = 0.3;
+    rollLfo.connect(lfoG); lfoG.connect(am.gain); rollLfo.start();
+    rollGain = actx.createGain(); rollGain.gain.value = 0;
+    rs.connect(rollFilt); rollFilt.connect(am); am.connect(rollGain); rollGain.connect(master);
+    rs.start();
+
+    // Coins sliding on felt: a quiet hush
+    const ss = actx.createBufferSource(); ss.buffer = white; ss.loop = true;
+    const sf = actx.createBiquadFilter(); sf.type = 'bandpass'; sf.frequency.value = 1300; sf.Q.value = 1.2;
+    const sl = actx.createBiquadFilter(); sl.type = 'lowpass'; sl.frequency.value = 2400;
+    slideGain = actx.createGain(); slideGain.gain.value = 0;
+    ss.connect(sf); sf.connect(sl); sl.connect(slideGain); slideGain.connect(master);
+    ss.start();
+}
+
+function voiceOK() {
+    const t = actx.currentTime;
+    while (voiceTimes.length && t - voiceTimes[0] > 0.08) voiceTimes.shift();
+    if (voiceTimes.length >= 6) return false;
+    voiceTimes.push(t); return true;
+}
+
+// Sine partials, soft attack, low-passed: never sharp
+function softTone(partials, vol, decay, cutoff, attack = 0.004, endMul = 1) {
+    if (!actx || !master || !voiceOK()) return;
+    const t = actx.currentTime;
+    const out = actx.createGain();
+    out.gain.setValueAtTime(0.0001, t);
+    out.gain.linearRampToValueAtTime(vol, t + attack);
+    out.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
+    const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = cutoff; lp.Q.value = 0.3;
+    out.connect(lp); lp.connect(master);
+    for (const [f, g] of partials) {
+        const o = actx.createOscillator(); o.type = 'sine';
+        o.frequency.setValueAtTime(f, t);
+        if (endMul !== 1) o.frequency.exponentialRampToValueAtTime(f * endMul, t + attack + decay);
+        const og = actx.createGain(); og.gain.value = g;
+        o.connect(og); og.connect(out);
+        o.start(t); o.stop(t + attack + decay + 0.05);
+    }
+}
+
+function softPuff(vol, cutoff, decay) {
+    if (!actx || !master) return;
+    const t = actx.currentTime, len = Math.ceil(actx.sampleRate * (decay + 0.02));
+    const b = actx.createBuffer(1, len, actx.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1);
+    const s = actx.createBufferSource(); s.buffer = b;
+    const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = cutoff;
+    const g = actx.createGain();
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+    s.connect(lp); lp.connect(g); g.connect(master); s.start(t);
+}
+
+const jitter = () => 0.96 + Math.random() * 0.08;
+let lastBuzz = 0;
+function buzz(ms) {
+    const t = performance.now();
+    if (t - lastBuzz < 120) return; lastBuzz = t;
+    if ('vibrate' in navigator) { try { navigator.vibrate(ms); } catch (e) {} }
+}
+
+function impactSound(a, b, speed) {
+    if (!actx) return;
+    const s = Math.min(1, speed / 1600);
+    if (s < 0.025) return;
+    const vol = 0.02 + 0.33 * Math.pow(s, 1.3);
+    const coins = (a.kind === 'coin') + (b.kind === 'coin');
+    if (coins === 0) {
+        const f = 600 * Math.sqrt(R0 / ((a.r + b.r) / 2)) * jitter();
+        softTone([[f, 1], [f * 2.03, 0.16]], vol, 0.07 + 0.05 * s, 900 + 1500 * s, 0.003);
+    } else if (coins === 1) {
+        const f = 1150 * jitter();
+        softTone([[f, 1], [f * 1.52, 0.3], [f * 2.61, 0.1]], vol * 0.6, 0.15, 1400 + 1400 * s, 0.004);
+    } else {
+        const f = 1600 * jitter();
+        softTone([[f, 1], [f * 1.41, 0.45], [f * 2.3, 0.15]], vol * 0.5, 0.12, 1900 + 1000 * s, 0.004);
+    }
+    if (s > 0.55) buzz(12);
+}
+
+function cushionSound(b, speed) {
+    if (!actx) return;
+    const s = Math.min(1, speed / 1600);
+    if (s < 0.03) return;
+    const vol = 0.04 + 0.34 * Math.pow(s, 1.2);
+    const f = 150 * Math.pow(R0 / b.r, 0.3) * jitter();
+    softTone([[f, 1], [f * 0.63, 0.5]], vol, 0.09 + 0.05 * s, 520, 0.005, 0.65);
+    softPuff(vol * 0.25, 420, 0.07);
+    if (b.kind === 'coin') softTone([[1300 * jitter(), 1]], vol * 0.08, 0.1, 1600);
+    if (s > 0.6) buzz(15);
+}
+
+function grabSound(b) {
+    const f = (b.kind === 'coin' ? 420 : 330) * jitter();
+    softTone([[f, 1], [f * 2, 0.15]], 0.16, 0.12, 1400, 0.01, 1.5);
+}
+
+function fireworkSound() {
+    const notes = [523.25, 587.33, 659.25, 783.99, 880];
+    [0, 0.07, 0.14].forEach((dl, i) => setTimeout(() => {
+        const f = notes[Math.floor(Math.random() * notes.length)] * (i === 2 ? 2 : 1);
+        softTone([[f, 1], [f * 2, 0.1]], 0.1, 0.35, 2400, 0.012);
+    }, dl * 1000));
+}
+
+function updateLoopSounds() {
+    if (!actx || !rollGain) return;
+    let roll = 0, rollW = 0, slide = 0;
+    const press = Math.min(1.5, normalG);
+    for (const b of bodies) {
+        if (b.held) continue;
+        const sp = Math.hypot(b.vx, b.vy);
+        if (sp < 8) continue;
+        const k = Math.min(1, sp / 1400) * press;
+        if (b.kind === 'coin') slide += k; else { roll += k; rollW += k * k; }
+    }
+    const lvl = Math.min(1, roll / 2.5);
+    const avg = roll > 0 ? rollW / roll : 0;
+    const t = actx.currentTime;
+    rollGain.gain.setTargetAtTime(0.55 * Math.pow(lvl, 0.8), t, 0.06);
+    rollFilt.frequency.setTargetAtTime(160 + 380 * avg, t, 0.1);
+    rollLfo.frequency.setTargetAtTime(8 + 34 * avg, t, 0.1);
+    slideGain.gain.setTargetAtTime(0.10 * Math.min(1, slide / 1.5), t, 0.06);
+}
+
+// =====================================================================
+//  SENSORS  ->  felt acceleration (in g)
+// =====================================================================
+let gravX = 0, gravY = 0;          // slow part (tilt)
+let shakeX = 0, shakeY = 0;        // fast part (shaking)
+let normalG = 1;                   // how hard toys are pressed onto the felt
+let shakeSumX = 0, shakeSumY = 0, shakeSamples = 0;
+let baseX = 0, baseY = 0, baseInit = false, zSm = 1;
+let sensorsActive = false, manualTiltMode = false, lastHud = 0;
+
+function toScreen(gx, gy) {
+    const angle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+    if (angle === 90) return [-gy, gx];
+    if (angle === -90 || angle === 270) return [gy, -gx];
+    if (angle === 180) return [-gx, -gy];
+    return [gx, gy];
+}
+
+function handleDeviceMotion(e) {
+    const acc = e.accelerationIncludingGravity;
+    if (!acc || acc.x === null || acc.y === null) return;
+    const G = 9.81;
+    sensorsActive = true; manualTiltMode = false;
+    const [fx_, fy_] = toScreen(-acc.x / G, acc.y / G);
+    if (!baseInit) { baseX = fx_; baseY = fy_; baseInit = true; }
+    baseX += (fx_ - baseX) * CFG.GRAVITY_FOLLOW;
+    baseY += (fy_ - baseY) * CFG.GRAVITY_FOLLOW;
+    gravX = Math.max(-1, Math.min(1, baseX));
+    gravY = Math.max(-1, Math.min(1, baseY));
+    shakeSumX += fx_ - baseX; shakeSumY += fy_ - baseY; shakeSamples++;
+    if (acc.z !== null && acc.z !== undefined) {
+        zSm = zSm * 0.6 + (acc.z / G) * 0.4;
+        normalG = Math.min(2, Math.abs(zSm));
+    }
+    const t = performance.now();
+    if (t - lastHud > 300) { lastHud = t; hud.innerText = `Motion X${acc.x.toFixed(1)} Y${acc.y.toFixed(1)} Z${(acc.z || 0).toFixed(1)}`; }
+}
+
+function consumeShake() {
+    if (shakeSamples > 0) {
+        const sx = shakeSumX / shakeSamples, sy = shakeSumY / shakeSamples;
+        shakeSumX = shakeSumY = 0; shakeSamples = 0;
+        const m = Math.hypot(sx, sy);
+        const keep = m > CFG.SHAKE_DEADZONE ? (m - CFG.SHAKE_DEADZONE) / m : 0;
+        shakeX = sx * keep; shakeY = sy * keep;
+    } else { shakeX *= 0.5; shakeY *= 0.5; }
+}
+
+function handleDeviceOrientation(e) {
+    if (baseInit) return;
+    if (e.beta === null || e.gamma === null) return;
+    sensorsActive = true;
+    const b = e.beta * Math.PI / 180, g = e.gamma * Math.PI / 180;
+    const [sx, sy] = toScreen(Math.sin(g), Math.sin(b));
+    gravX = gravX * 0.72 + sx * 0.28; gravY = gravY * 0.72 + sy * 0.28;
+    normalG = Math.abs(Math.cos(b) * Math.cos(g));
+    const t = performance.now();
+    if (t - lastHud > 300) { lastHud = t; hud.innerText = `Orient B${e.beta.toFixed(0)} G${e.gamma.toFixed(0)}`; }
+}
+
+async function requestSensorPermissions() {
+    ensureAudio();
+    try {
+        if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function')
+            await DeviceMotionEvent.requestPermission();
+        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function')
+            await DeviceOrientationEvent.requestPermission();
+    } catch (e) {}
+    window.addEventListener('devicemotion', handleDeviceMotion);
+    window.addEventListener('deviceorientation', handleDeviceOrientation);
+    setTimeout(() => {
+        if (!sensorsActive) { hud.innerText = 'Sensors blocked: drag background to tilt'; manualTiltMode = true; }
+    }, 1200);
+}
+
+// =====================================================================
+//  TOYS
+// =====================================================================
+let planar = true;  // true: rotation only around the screen normal
+
+// Shader modes: 1 opaque swirl, 2 aventurine, 3 pearl, 4 cat's eye, 5 clear swirl, 6 coin
+const LOOKS = [
+    { mode: 4, a: [0.95, 0.30, 0.12], b: [1.0, 0.80, 0.20], tint: [0.93, 0.98, 1.0] },     // cat's eye
+    { mode: 4, a: [0.15, 0.45, 0.95], b: [0.95, 0.95, 0.98], tint: [0.88, 1.0, 0.93] },     // cat's eye, green glass
+    { mode: 5, a: [0.95, 0.15, 0.25], b: [0.98, 0.98, 1.0], c: [0.15, 0.35, 0.95], tint: [0.95, 0.98, 1.0] }, // clear swirl
+    { mode: 2, a: [0.03, 0.06, 0.22], b: [0.10, 0.18, 0.45], c: [1.0, 0.80, 0.42] },       // aventurine blue/gold
+    { mode: 2, a: [0.02, 0.10, 0.07], b: [0.05, 0.25, 0.18], c: [0.85, 0.92, 1.0] },       // aventurine green/silver
+    { mode: 1, a: [0.96, 0.94, 0.90], b: [0.85, 0.12, 0.10], c: [0.12, 0.30, 0.80] },      // opaque swirl
+    { mode: 1, a: [1.0, 0.82, 0.30], b: [0.95, 0.42, 0.08], c: [0.55, 0.06, 0.05] },       // sunset swirl
+    { mode: 3, a: [0.97, 0.92, 0.92], b: [0.90, 0.80, 0.95] },                              // pearl
+    { mode: 3, a: [0.75, 0.93, 0.90], b: [0.70, 0.82, 0.98] },                              // mint pearl
+    { mode: 5, a: [1.0, 0.65, 0.10], b: [0.10, 0.70, 0.55], c: [0.98, 0.98, 1.0], tint: [1.0, 0.97, 0.9], shooter: true },
+];
+const COINS = [
+    { a: [1.0, 0.78, 0.36], b: [1.0, 0.95, 0.8] },   // gold
+    { a: [0.86, 0.88, 0.92], b: [1, 1, 1] },          // silver
+    { a: [0.85, 0.48, 0.30], b: [1.0, 0.85, 0.75] },  // copper
+];
+
+function randomQuat() {
+    const u = Math.random(), v = Math.random(), w = Math.random();
+    return [Math.sqrt(1 - u) * Math.sin(2 * Math.PI * v), Math.sqrt(1 - u) * Math.cos(2 * Math.PI * v),
+            Math.sqrt(u) * Math.sin(2 * Math.PI * w), Math.sqrt(u) * Math.cos(2 * Math.PI * w)];
+}
+
+function makeBody(kind, look, r, m) {
+    return {
+        kind, look, r, m, I: (kind === 'coin' ? 0.5 : 0.4) * m * r * r,
+        x: 0, y: 0, vx: 0, vy: 0, px: 0, py: 0,
+        wx: 0, wy: 0, wz: 0,
+        q: kind === 'coin' ? [Math.cos(Math.random() * 3), 0, 0, Math.sin(Math.random() * 3)] : randomQuat(),
+        held: null, lift: 0, seed: Math.random() * 50,
+    };
+}
+
+const bodies = [];
+for (const L of LOOKS) {
+    const r = L.shooter ? R0 * 1.3 : R0 * (0.95 + Math.random() * 0.1);
+    bodies.push(makeBody('marble', L, r, Math.pow(r / R0, 3)));
+}
+for (const C of COINS) bodies.push(makeBody('coin', { mode: 6, ...C }, R0 * 1.4, 1.35));
+
+resize();
+window.addEventListener('resize', resize);
+
+// scatter without overlaps
+for (let i = 0; i < bodies.length; i++) {
+    const b = bodies[i];
+    for (let tries = 0; tries < 400; tries++) {
+        b.x = RAIL + b.r + Math.random() * (W - 2 * RAIL - 2 * b.r);
+        b.y = RAIL + b.r + 60 + Math.random() * (H - 2 * RAIL - 2 * b.r - 60);
+        let ok = true;
+        for (let j = 0; j < i; j++) {
+            const o = bodies[j];
+            if (Math.hypot(o.x - b.x, o.y - b.y) < o.r + b.r + 4) { ok = false; break; }
         }
-        window.addEventListener('resize', resize);
-        resize();
+        if (ok) break;
+    }
+}
 
-        // Safe Vibration Helper
-        function triggerHaptic(pattern) {
-            if ('vibrate' in navigator) {
-                try { navigator.vibrate(pattern); } catch (e) {}
-            }
-        }
+function clampToBox(b) {
+    b.x = Math.max(RAIL + b.r, Math.min(W - RAIL - b.r, b.x));
+    b.y = Math.max(RAIL + b.r, Math.min(H - RAIL - b.r, b.y));
+}
 
-        // Web Audio API Synth
-        let audioCtx = null;
-        function ensureAudio() {
-            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-            if (audioCtx.state === 'suspended') audioCtx.resume();
-        }
+const invMass = b => b.held ? 1 / (b.m * CFG.HELD_MASS_FACTOR) : 1 / b.m;
 
-        function playPopSound(freq = 400) {
-            try {
-                ensureAudio();
-                const osc = audioCtx.createOscillator();
-                const gain = audioCtx.createGain();
-                osc.type = 'sine';
-                osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-                osc.frequency.exponentialRampToValueAtTime(freq * 2, audioCtx.currentTime + 0.1);
-                gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
-                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
-                osc.connect(gain);
-                gain.connect(audioCtx.destination);
-                osc.start();
-                osc.stop(audioCtx.currentTime + 0.15);
-            } catch (e) {}
-        }
+// =====================================================================
+//  PHYSICS
+// =====================================================================
+function step(h) {
+    const g = PX_PER_G * CFG.GRAVITY_SCALE;
+    const ax = (gravX + shakeX * CFG.SHAKE_BOOST) * g;
+    const ay = (gravY + shakeY * CFG.SHAKE_BOOST) * g;
+    const N = normalG * g;
+    const aMag = Math.hypot(ax, ay);
 
-        let lastClack = 0;
-        function playClackSound(speed) {
-            try {
-                ensureAudio();
-                const volume = Math.min(0.45, Math.max(0.03, speed * 0.025));
-                if (volume < 0.035) return;
-                const t = performance.now();
-                if (t - lastClack < 30) return; // a shake makes many hits at once
-                lastClack = t;
-                const osc = audioCtx.createOscillator();
-                const gain = audioCtx.createGain();
-                osc.type = 'triangle';
-                const pitch = 650 + Math.min(450, speed * 25);
-                osc.frequency.setValueAtTime(pitch, audioCtx.currentTime);
-                osc.frequency.exponentialRampToValueAtTime(180, audioCtx.currentTime + 0.045);
-                gain.gain.setValueAtTime(volume, audioCtx.currentTime);
-                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.05);
-                osc.connect(gain);
-                gain.connect(audioCtx.destination);
-                osc.start();
-                osc.stop(audioCtx.currentTime + 0.055);
-            } catch (e) {}
-        }
-
-        let lastBuzz = 0;
-        function wallHit(speed) {
-            playClackSound(speed);
-            const t = performance.now();
-            if (speed > 12 && t - lastBuzz > 120) { lastBuzz = t; triggerHaptic(15); }
-        }
-
-        function playFireworkSound() {
-            try {
-                ensureAudio();
-                const baseNotes = [523.25, 659.25, 783.99, 1046.50];
-                const startNote = baseNotes[Math.floor(Math.random() * baseNotes.length)];
-                [0, 0.05, 0.1].forEach((delay, idx) => {
-                    const osc = audioCtx.createOscillator();
-                    const gain = audioCtx.createGain();
-                    osc.type = 'triangle';
-                    const noteFreq = startNote * (1 + idx * 0.25);
-                    osc.frequency.setValueAtTime(noteFreq, audioCtx.currentTime + delay);
-                    osc.frequency.exponentialRampToValueAtTime(noteFreq * 1.15, audioCtx.currentTime + delay + 0.18);
-                    gain.gain.setValueAtTime(0.16, audioCtx.currentTime + delay);
-                    gain.gain.exponentialRampToValueAtTime(0.005, audioCtx.currentTime + delay + 0.22);
-                    osc.connect(gain);
-                    gain.connect(audioCtx.destination);
-                    osc.start(audioCtx.currentTime + delay);
-                    osc.stop(audioCtx.currentTime + delay + 0.22);
-                });
-            } catch (e) {}
-        }
-
-        // Firework Particles
-        class Particle {
-            constructor(x, y, color) {
-                this.x = x;
-                this.y = y;
-                this.color = color;
-                const angle = Math.random() * Math.PI * 2;
-                const speed = 2 + Math.random() * 6.5;
-                this.vx = Math.cos(angle) * speed;
-                this.vy = Math.sin(angle) * speed;
-                this.alpha = 1;
-                this.decay = 0.016 + Math.random() * 0.018;
-                this.size = 4 + Math.random() * 5;
-                this.gravity = 0.12;
-            }
-            update() {
-                this.vx *= 0.96;
-                this.vy *= 0.96;
-                this.vy += this.gravity;
-                this.x += this.vx;
-                this.y += this.vy;
-                this.alpha -= this.decay;
-            }
-            draw() {
-                if (this.alpha <= 0) return;
-                ctx.save();
-                ctx.globalAlpha = Math.max(0, this.alpha);
-                ctx.fillStyle = this.color;
-                ctx.beginPath();
-                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.restore();
-            }
-        }
-
-        const particles = [];
-        const fireworkPalettes = [
-            ['#ff6b6b', '#ffe66d', '#ffffff'],
-            ['#4ecdc4', '#a8e6cf', '#ffffff'],
-            ['#ff9f43', '#ff6b6b', '#feca57'],
-            ['#a29bfe', '#fd79a8', '#ffeaa7']
-        ];
-
-        function spawnFirework(x, y) {
-            const palette = fireworkPalettes[Math.floor(Math.random() * fireworkPalettes.length)];
-            for (let i = 0; i < 32; i++) {
-                particles.push(new Particle(x, y, palette[i % palette.length]));
-            }
-            playFireworkSound();
-            triggerHaptic([35, 45, 55]);
-        }
-
-        // ---- What a toy inside the "box" feels ----
-        // The raw sensor reading is split in two:
-        //   gravX/gravY   = slow part (tilt / gravity), in g
-        //   shakeX/shakeY = fast part (the phone being moved/shaken), in g
-        // The fast part gets a much bigger gain, so a shake throws toys off the floor
-        // instead of being clamped and smoothed away.
-        let gravX = 0, gravY = 0;
-        let shakeX = 0, shakeY = 0;
-        let shakeSumX = 0, shakeSumY = 0, shakeSamples = 0;
-        let baseX = 0, baseY = 0, baseInit = false;
-        let sensorsActive = false;
-        let manualTiltMode = false;
-
-        const TILT_GAIN = 0.75;       // px/frame² per 1 g of tilt
-        const SHAKE_GAIN = 3.5;       // px/frame² per 1 g of shake (raise for wilder throws)
-        const SHAKE_DEADZONE = 0.06;  // g, ignores hand tremor so toys rest calmly
-        const GRAVITY_FOLLOW = 0.06;  // how fast the "tilt" estimate follows the sensor (lower = more shake passes through)
-        const MAX_SPEED = 38;         // px/frame
-
-        function toScreen(rawGx, rawGy) {
-            const angle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
-            if (angle === 90) return [-rawGy, rawGx];
-            if (angle === -90 || angle === 270) return [rawGy, -rawGx];
-            if (angle === 180) return [-rawGx, -rawGy];
-            return [rawGx, rawGy];
-        }
-
-        function handleDeviceMotion(event) {
-            const acc = event.accelerationIncludingGravity;
-            if (!acc || acc.x === null || acc.y === null) return;
-            const G = 9.81;
-            sensorsActive = true;
-            manualTiltMode = false;
-
-            // Full felt acceleration, NOT clamped: a shake can easily reach 2-3 g
-            const [fx, fy] = toScreen(-acc.x / G, acc.y / G);
-            if (!baseInit) { baseX = fx; baseY = fy; baseInit = true; }
-
-            // Slow-moving estimate = gravity/tilt; what's left over = shake
-            baseX += (fx - baseX) * GRAVITY_FOLLOW;
-            baseY += (fy - baseY) * GRAVITY_FOLLOW;
-            gravX = Math.max(-1, Math.min(1, baseX));
-            gravY = Math.max(-1, Math.min(1, baseY));
-
-            shakeSumX += fx - baseX;
-            shakeSumY += fy - baseY;
-            shakeSamples++;
-
-            hud.innerText = `Motion: X${acc.x.toFixed(1)} Y${acc.y.toFixed(1)}`;
-        }
-
-        // Called once per frame: averages the sensor samples received since the last frame
-        function consumeShake() {
-            if (shakeSamples > 0) {
-                const sx = shakeSumX / shakeSamples;
-                const sy = shakeSumY / shakeSamples;
-                shakeSumX = 0; shakeSumY = 0; shakeSamples = 0;
-                const m = Math.hypot(sx, sy);
-                const keep = m > SHAKE_DEADZONE ? (m - SHAKE_DEADZONE) / m : 0;
-                shakeX = sx * keep;
-                shakeY = sy * keep;
+    for (const b of bodies) {
+        b.px = b.x; b.py = b.y;
+        if (b.held) {
+            let dvx = (b.held.x - b.x) * CFG.DRAG_STIFFNESS, dvy = (b.held.y - b.y) * CFG.DRAG_STIFFNESS;
+            const s = Math.hypot(dvx, dvy);
+            if (s > CFG.DRAG_MAX_SPEED) { dvx *= CFG.DRAG_MAX_SPEED / s; dvy *= CFG.DRAG_MAX_SPEED / s; }
+            b.vx = dvx; b.vy = dvy;
+            if (b.kind === 'marble' && !planar) { b.wx = b.vy / b.r; b.wy = -b.vx / b.r; } else { b.wx = b.wy = 0; }
+            b.wz *= Math.exp(-h * 4);
+        } else {
+            b.vx += ax * h; b.vy += ay * h;
+            const sp = Math.hypot(b.vx, b.vy);
+            if (b.kind === 'coin') {
+                if (sp < 6 && aMag < CFG.COIN_STATIC * N) { b.vx = 0; b.vy = 0; }
+                else if (sp > 0) {
+                    const d = Math.min(sp, CFG.COIN_KINETIC * N * h);
+                    b.vx -= b.vx / sp * d; b.vy -= b.vy / sp * d;
+                }
+                const wd = CFG.COIN_KINETIC * N * h * 2 / b.r;
+                b.wz -= Math.sign(b.wz) * Math.min(Math.abs(b.wz), wd);
+            } else if (planar) {
+                if (sp < 4 && aMag < CFG.ROLL_STICK * N) { b.vx = 0; b.vy = 0; }
+                else if (sp > 0) {
+                    const d = Math.min(sp, CFG.ROLL_RESIST * N * h);
+                    b.vx -= b.vx / sp * d; b.vy -= b.vy / sp * d;
+                }
+                b.wx = b.wy = 0;
+                b.wz *= Math.exp(-h * 1.2);
             } else {
-                shakeX *= 0.5; shakeY *= 0.5;
+                // Rolling sphere: friction at the contact point drives it toward rolling without slipping
+                const sx = b.vx + b.r * b.wy, sy = b.vy - b.r * b.wx;
+                const s = Math.hypot(sx, sy);
+                if (s > 1e-4) {
+                    const mag = Math.min(s * 2 / 7, CFG.MARBLE_GRIP * N * h);
+                    const dvx = -sx / s * mag, dvy = -sy / s * mag;
+                    b.vx += dvx; b.vy += dvy;
+                    b.wx += -2.5 / b.r * dvy; b.wy += 2.5 / b.r * dvx;
+                }
+                const sp2 = Math.hypot(b.vx, b.vy);
+                if (sp2 < 4 && s < 4 && aMag < CFG.ROLL_STICK * N) { b.vx = b.vy = 0; b.wx = b.wy = 0; }
+                else if (sp2 > 0) {
+                    const k = Math.max(0, 1 - CFG.ROLL_RESIST * N * h / sp2);
+                    b.vx *= k; b.vy *= k; b.wx *= k; b.wy *= k;
+                }
+                b.wz *= Math.exp(-h * 2);
+            }
+            const v = Math.hypot(b.vx, b.vy);
+            if (v > CFG.MAX_SPEED) { b.vx *= CFG.MAX_SPEED / v; b.vy *= CFG.MAX_SPEED / v; }
+        }
+        b.x += b.vx * h; b.y += b.vy * h;
+    }
+
+    // --- object/object contacts (velocity) ---
+    for (let i = 0; i < bodies.length; i++) {
+        for (let j = i + 1; j < bodies.length; j++) {
+            const a = bodies[i], b = bodies[j];
+            const dx = b.x - a.x, dy = b.y - a.y, rs = a.r + b.r;
+            const d2 = dx * dx + dy * dy;
+            if (d2 >= rs * rs) continue;
+            const d = Math.sqrt(d2);
+            const nx = d > 1e-6 ? dx / d : 1, ny = d > 1e-6 ? dy / d : 0;
+            const vn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+            if (vn >= 0) continue;
+            const ima = invMass(a), imb = invMass(b);
+            const anyCoin = a.kind === 'coin' || b.kind === 'coin';
+            const e = -vn > 60 ? (anyCoin ? CFG.COIN_BOUNCE : CFG.MARBLE_BOUNCE) : 0;
+            const jn = -(1 + e) * vn / (ima + imb);
+            a.vx -= jn * nx * ima; a.vy -= jn * ny * ima;
+            b.vx += jn * nx * imb; b.vy += jn * ny * imb;
+            // rubbing -> spin around the normal
+            const tx = -ny, ty = nx;
+            const vt = (b.vx - a.vx) * tx + (b.vy - a.vy) * ty - b.wz * b.r - a.wz * a.r;
+            const ia = a.held ? 0 : a.r * a.r / a.I, ib = b.held ? 0 : b.r * b.r / b.I;
+            let jt = -vt / (ima + imb + ia + ib);
+            const lim = CFG.CONTACT_FRICTION * jn;
+            jt = Math.max(-lim, Math.min(lim, jt));
+            a.vx -= jt * tx * ima; a.vy -= jt * ty * ima;
+            b.vx += jt * tx * imb; b.vy += jt * ty * imb;
+            if (!a.held) a.wz -= jt * a.r / a.I;
+            if (!b.held) b.wz -= jt * b.r / b.I;
+            if (-vn > 25) impactSound(a, b, -vn);
+        }
+    }
+
+    // --- cushions (velocity) ---
+    for (const b of bodies) {
+        const minX = RAIL + b.r, maxX = W - RAIL - b.r, minY = RAIL + b.r, maxY = H - RAIL - b.r;
+        const hit = (v) => { if (Math.abs(v) > 40) cushionSound(b, Math.abs(v)); return Math.abs(v) > 40 ? -v * CFG.WALL_BOUNCE : 0; };
+        if (b.x < minX && b.vx < 0) { b.vx = hit(b.vx); b.vy *= 0.97; }
+        if (b.x > maxX && b.vx > 0) { b.vx = hit(b.vx); b.vy *= 0.97; }
+        if (b.y < minY && b.vy < 0) { b.vy = hit(b.vy); b.vx *= 0.97; }
+        if (b.y > maxY && b.vy > 0) { b.vy = hit(b.vy); b.vx *= 0.97; }
+    }
+
+    // --- push overlaps apart (positions only, never adds energy) ---
+    for (const b of bodies) { b.qx = b.x; b.qy = b.y; }
+    for (let it = 0; it < 5; it++) {
+        for (let i = 0; i < bodies.length; i++) {
+            for (let j = i + 1; j < bodies.length; j++) {
+                const a = bodies[i], b = bodies[j];
+                const dx = b.x - a.x, dy = b.y - a.y, rs = a.r + b.r;
+                const d2 = dx * dx + dy * dy;
+                if (d2 >= rs * rs) continue;
+                const d = Math.sqrt(d2);
+                const nx = d > 1e-6 ? dx / d : 1, ny = d > 1e-6 ? dy / d : 0;
+                const ov = rs - d, ima = invMass(a), imb = invMass(b), s = ima + imb;
+                a.x -= nx * ov * ima / s; a.y -= ny * ov * ima / s;
+                b.x += nx * ov * imb / s; b.y += ny * ov * imb / s;
             }
         }
-
-        function handleDeviceOrientation(event) {
-            if (baseInit) return; // devicemotion is working, it's better
-            if (event.beta === null || event.gamma === null) return;
-            sensorsActive = true;
-            hud.innerText = `Orient: B${event.beta.toFixed(0)} G${event.gamma.toFixed(0)}`;
-            const [sx, sy] = toScreen(Math.sin((event.gamma * Math.PI)/180), Math.sin((event.beta * Math.PI)/180));
-            gravX = gravX * 0.72 + sx * 0.28;
-            gravY = gravY * 0.72 + sy * 0.28;
+        bodies.forEach(clampToBox);
+    }
+    for (const b of bodies) {
+        if (b.held) { b.vx = (b.x - b.px) / h; b.vy = (b.y - b.py) / h; continue; }
+        // if we were pushed against our motion, drop that velocity part (keeps piles calm)
+        const cx = b.x - b.qx, cy = b.y - b.qy, c = Math.hypot(cx, cy);
+        if (c > 1e-4) {
+            const ux = cx / c, uy = cy / c, along = b.vx * ux + b.vy * uy;
+            if (along < 0) { b.vx -= along * ux; b.vy -= along * uy; }
         }
+    }
 
-        async function requestSensorPermissions() {
-            ensureAudio();
-            try {
-                if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
-                    const res = await DeviceMotionEvent.requestPermission();
-                    if (res === 'granted') {
-                        window.addEventListener('devicemotion', handleDeviceMotion);
-                    }
-                }
-                if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-                    const res2 = await DeviceOrientationEvent.requestPermission();
-                    if (res2 === 'granted') {
-                        window.addEventListener('deviceorientation', handleDeviceOrientation);
-                    }
-                }
-            } catch (e) {}
+    // --- orientation ---
+    for (const b of bodies) {
+        const [w, x, y, z] = b.q, ox = b.wx, oy = b.wy, oz = b.wz;
+        const nw = w + 0.5 * h * (-ox * x - oy * y - oz * z);
+        const nx = x + 0.5 * h * (ox * w + oy * z - oz * y);
+        const ny = y + 0.5 * h * (oy * w + oz * x - ox * z);
+        const nz = z + 0.5 * h * (oz * w + ox * y - oy * x);
+        const l = Math.hypot(nw, nx, ny, nz) || 1;
+        b.q = [nw / l, nx / l, ny / l, nz / l];
+    }
+}
 
-            // Standard listeners
-            window.addEventListener('devicemotion', handleDeviceMotion);
-            window.addEventListener('deviceorientation', handleDeviceOrientation);
+function setPlanar(on) {
+    planar = on;
+    if (planar) bodies.forEach(b => { b.wx = 0; b.wy = 0; });
+    modeBtn.innerText = planar ? 'Planar' : 'Realistic';
+}
 
-            setTimeout(() => {
-                if (!sensorsActive) {
-                    hud.innerText = "Sensors blocked. Drag background to tilt!";
-                    manualTiltMode = true;
-                }
-            }, 1200);
+// =====================================================================
+//  WEBGL RENDERING
+// =====================================================================
+const VS = `
+attribute vec2 aPos;
+uniform vec2 uCenter; uniform float uSize; uniform vec2 uRes;
+varying vec2 vUV;
+void main(){
+    vUV = aPos;
+    vec2 p = uCenter + aPos * uSize;
+    vec2 c = p / uRes * 2.0 - 1.0;
+    gl_Position = vec4(c.x, -c.y, 0.0, 1.0);
+}`;
+
+const FS = `
+precision highp float;
+varying vec2 vUV;
+uniform float uMode, uPx, uSeed, uShadow;
+uniform vec3 uA, uB, uC, uTint, uFelt;
+uniform mat3 uRot;  // world -> object
+const vec3 LDIR = vec3(-0.42, -0.58, -0.70);
+const vec3 D0 = vec3(0.0, 0.0, 1.0);   // view ray (into the screen)
+
+float hash13(vec3 p){ p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+vec3 hash33(vec3 p){ p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+float vnoise(vec3 p){
+    vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(hash13(i), hash13(i + vec3(1,0,0)), f.x), mix(hash13(i + vec3(0,1,0)), hash13(i + vec3(1,1,0)), f.x), f.y),
+               mix(mix(hash13(i + vec3(0,0,1)), hash13(i + vec3(1,0,1)), f.x), mix(hash13(i + vec3(0,1,1)), hash13(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float fbm(vec3 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 3; i++){ s += a * vnoise(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= 0.5; } return s; }
+
+vec3 env(vec3 r){
+    float up = clamp(-r.z, 0.0, 1.0);
+    vec3 room = mix(uFelt * 0.55, vec3(0.62, 0.66, 0.70), smoothstep(-0.15, 0.55, up));
+    room += vec3(0.10, 0.09, 0.08) * (0.5 - 0.5 * r.y);
+    float c = max(dot(r, LDIR), 0.0);
+    return room + vec3(1.0, 0.97, 0.92) * (pow(c, 6.0) * 0.55 + pow(c, 90.0) * 2.2);
+}
+
+vec4 catsEye(vec3 q){
+    float rho = length(q.xz);
+    float ang = atan(q.z, q.x) + q.y * 0.8;
+    float dist = abs(sin(ang * 2.0)) * rho;
+    float shape = 1.0 - (rho * rho / 0.42 + q.y * q.y / 0.50);
+    float th = 0.05 + 0.07 * clamp(shape, 0.0, 1.0);
+    float dens = (1.0 - smoothstep(th * 0.3, th, dist)) * smoothstep(0.0, 0.1, shape);
+    float blade = mod(floor(ang / 1.5708 + 0.5), 2.0);
+    vec3 c = mix(uA, uB, blade) * (0.75 + 0.45 * smoothstep(0.0, 0.6, rho));
+    return vec4(c, dens * 6.0);
+}
+
+vec4 swirlIn(vec3 q){
+    float rho = length(q.xz);
+    float ang = atan(q.z, q.x) - q.y * 2.4;
+    float k = ang * 3.0 / 6.2831853;
+    float f = fract(k);
+    float rib = 1.0 - smoothstep(0.06, 0.13, abs(f - 0.5));
+    float shell = smoothstep(0.12, 0.28, rho) * (1.0 - smoothstep(0.62, 0.74, rho)) * (1.0 - smoothstep(0.7, 0.86, abs(q.y)));
+    float idx = mod(floor(k), 3.0);
+    vec3 c = idx < 0.5 ? uA : (idx < 1.5 ? uB : uC);
+    vec3 g = hash33(floor(q * 26.0 + uSeed));
+    float glit = step(0.86, g.x) * shell * rib;
+    c = mix(c, vec3(1.0, 0.84, 0.45) * 1.6, glit * 0.8);
+    return vec4(c, rib * shell * 5.0 + glit * 4.0);
+}
+
+vec3 shadeGlass(vec2 uv, vec3 n, float z){
+    vec3 d = refract(D0, n, 0.66);
+    float len = -2.0 * dot(n, d);
+    float dt = len / 24.0;
+    vec3 acc = vec3(0.0); float tr = 1.0;
+    for (int i = 0; i < 24; i++){
+        vec3 p = n + d * (dt * (float(i) + 0.5));
+        vec3 q = uRot * p;
+        vec4 s = uMode < 4.5 ? catsEye(q) : swirlIn(q);
+        float a = 1.0 - exp(-s.a * dt * 18.0);
+        acc += tr * a * s.rgb; tr *= 1.0 - a;
+    }
+    vec2 dc = uv - vec2(0.30, 0.40);
+    float caus = exp(-dot(dc, dc) * 9.0) * 0.75;
+    vec3 back = (uFelt * 0.8 + vec3(caus)) * uTint;
+    back *= mix(1.0, 0.35, pow(1.0 - z, 2.0));
+    return acc * mix(vec3(1.0), uTint, 0.5) + tr * back;
+}
+
+float coinH(vec2 p){
+    float r = length(p), a = atan(p.y, p.x);
+    float rim = smoothstep(0.80, 0.84, r);
+    float seg = 6.2831853 / 36.0;
+    float bx = (fract(a / seg) - 0.5) * seg * 0.74;
+    float beads = 1.0 - smoothstep(0.018, 0.03, length(vec2(r - 0.74, bx)));
+    float petal = 0.30 + 0.09 * cos(a * 6.0);
+    float flower = 1.0 - smoothstep(petal - 0.02, petal + 0.01, r);
+    float center = 1.0 - smoothstep(0.08, 0.11, r);
+    float ring = 1.0 - smoothstep(0.012, 0.022, abs(r - 0.5));
+    return rim + beads * 0.6 + flower * 0.55 - center * 0.3 + ring * 0.4;
+}
+
+vec3 shadeCoin(vec2 uv, float rr){
+    vec2 p = (uRot * vec3(uv, 0.0)).xy;
+    float e = 0.012;
+    float h = coinH(p);
+    float hx = (coinH(p + vec2(e, 0.0)) - coinH(p - vec2(e, 0.0))) / (2.0 * e);
+    float hy = (coinH(p + vec2(0.0, e)) - coinH(p - vec2(0.0, e))) / (2.0 * e);
+    vec3 g = vec3(hx, hy, 0.0) * uRot;     // object -> world
+    vec3 n = normalize(vec3(-g.xy * 0.035, -1.0));
+    float bev = smoothstep(0.9, 1.0, rr);
+    n = normalize(n + vec3(uv / max(rr, 0.001) * bev * 1.6, 0.0));
+    vec3 refl = reflect(D0, n);
+    float wear = fbm(vec3(p * 7.0, uSeed));
+    vec3 metal = uA * (0.85 + 0.3 * wear);
+    float ao = mix(0.7, 1.0, clamp(h, 0.0, 1.0));
+    vec3 col = metal * env(refl) * 1.05 * ao + metal * 0.12 * max(dot(n, LDIR), 0.0);
+    col += uB * pow(max(dot(refl, LDIR), 0.0), 120.0) * 1.4;
+    col *= 1.0 + sin(length(p) * 260.0) * 0.03;
+    return col;
+}
+
+void main(){
+    vec2 uv = vUV;
+    float r2 = dot(uv, uv);
+    if (uMode < 0.5) {
+        float a = uShadow * (1.0 - smoothstep(0.3, 1.0, sqrt(r2)));
+        gl_FragColor = vec4(0.0, 0.0, 0.0, a);
+        return;
+    }
+    if (r2 > 1.0) discard;
+    float rr = sqrt(r2);
+    float edge = clamp((1.0 - rr) * uPx * 0.9, 0.0, 1.0);
+    vec3 col;
+    if (uMode > 5.5) {
+        col = shadeCoin(uv, rr);
+    } else {
+        float z = sqrt(max(0.0, 1.0 - r2));
+        vec3 n = vec3(uv, -z);
+        vec3 ob = uRot * n;
+        vec3 refl = reflect(D0, n);
+        float F = 0.04 + 0.96 * pow(1.0 - z, 5.0);
+        float ndl = max(dot(n, LDIR), 0.0);
+        float spec = pow(max(dot(refl, LDIR), 0.0), 220.0) * 3.0 + pow(max(dot(refl, LDIR), 0.0), 25.0) * 0.12;
+        if (uMode > 3.5) {
+            col = shadeGlass(uv, n, z);
+        } else if (uMode < 1.5) {
+            float w = fbm(ob * 1.6 + uSeed);
+            float t = ob.y * 1.6 + w * 2.6;
+            float rib1 = smoothstep(0.55, 0.85, sin(t * 6.2831));
+            float rib2 = smoothstep(0.65, 0.9, sin(t * 6.2831 + 2.4 + w * 3.0));
+            vec3 base = mix(mix(uA, uB, rib1), uC, rib2);
+            col = base * (0.30 + 0.70 * ndl);
+        } else if (uMode < 2.5) {
+            float w = fbm(ob * 2.2 + uSeed);
+            vec3 base = mix(uA, uB, smoothstep(0.3, 0.75, w));
+            vec3 cq = ob * 18.0 + uSeed * 7.0;
+            vec3 h = hash33(floor(cq));
+            vec3 fp = fract(cq) - 0.5 - (h - 0.5) * 0.4;
+            float flake = step(h.z, 0.5) * (1.0 - smoothstep(0.16, 0.26, length(fp)));
+            vec3 fn = normalize(n + ((h * 2.0 - 1.0) * uRot) * 0.8);
+            float glint = pow(max(dot(reflect(D0, fn), LDIR), 0.0), 24.0);
+            col = base * (0.30 + 0.70 * ndl) + uC * flake * (0.22 + 3.5 * glint);
+        } else {
+            float w = fbm(ob * 2.0 + uSeed);
+            float f = 1.0 - z;
+            vec3 irid = 0.5 + 0.5 * cos(6.2831 * (vec3(0.0, 0.33, 0.67) + f * 1.3 + w * 0.9 + ndl * 0.3));
+            vec3 base = mix(uA, uB, smoothstep(0.35, 0.7, w));
+            base = mix(base, base * (0.6 + 0.7 * irid), 0.45);
+            col = base * (0.45 + 0.55 * ndl) + irid * pow(max(dot(refl, LDIR), 0.0), 8.0) * 0.2;
         }
+        col = col * (1.0 - F) + env(refl) * F + vec3(spec);
+    }
+    gl_FragColor = vec4(col * edge, edge);
+}`;
 
-        // Physics Toy / Puck Class
-        class Toy {
-            constructor(x, y, radius, color, type) {
-                this.x = x; this.y = y;
-                this.vx = 0; this.vy = 0;
-                this.radius = radius;
-                this.mass = radius * radius;
-                this.color = color;
-                this.type = type;
-                this.angle = Math.random() * Math.PI * 2;
-                this.angularVelocity = 0;
-                this.activePointerId = null;
-                this.scale = 1;
-            }
+const gl = glC.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: false });
+let glOK = false, U = {};
+(function initGL() {
+    if (!gl) return;
+    const sh = (type, src) => {
+        const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { console.error(gl.getShaderInfoLog(s)); return null; }
+        return s;
+    };
+    const vs = sh(gl.VERTEX_SHADER, VS), fs = sh(gl.FRAGMENT_SHADER, FS);
+    if (!vs || !fs) return;
+    const p = gl.createProgram(); gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { console.error(gl.getProgramInfoLog(p)); return; }
+    gl.useProgram(p);
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(p, 'aPos');
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    for (const n of ['uCenter', 'uSize', 'uRes', 'uMode', 'uPx', 'uSeed', 'uShadow', 'uA', 'uB', 'uC', 'uTint', 'uFelt', 'uRot'])
+        U[n] = gl.getUniformLocation(p, n);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    glOK = true;
+})();
 
-            // k = fraction of a 60 fps frame this step covers (keeps speed the same on 90/120 Hz phones)
-            updatePhysics(k) {
-                if (this.activePointerId !== null) return;
+function rotRowMajor(q) {
+    const [w, x, y, z] = q;
+    // R (object->world) in row-major == R^T in GL's column-major
+    return new Float32Array([
+        1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+        2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+        2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y),
+    ]);
+}
 
-                const fx = gravX * TILT_GAIN + shakeX * SHAKE_GAIN;
-                const fy = gravY * TILT_GAIN + shakeY * SHAKE_GAIN;
-                const forceMag = Math.hypot(fx, fy);
-                const speed = Math.hypot(this.vx, this.vy);
+function renderToys() {
+    const order = bodies.slice().sort((a, b) =>
+        ((a.held ? 2 : 0) + (a.kind === 'coin' ? 0 : 1)) - ((b.held ? 2 : 0) + (b.kind === 'coin' ? 0 : 1)));
+    for (const b of bodies) b.lift += ((b.held ? 1 : 0) - b.lift) * 0.25;
 
-                const STATIC_FRICTION_THRESHOLD = 0.12;
-                const KINETIC_FRICTION_DECEL = 0.048;
-                const AIR_DAMPING = 0.992;
-
-                if (speed < 0.08 && forceMag < STATIC_FRICTION_THRESHOLD) {
-                    this.vx = 0; this.vy = 0; this.angularVelocity = 0;
-                } else {
-                    this.vx += fx * k;
-                    this.vy += fy * k;
-                    let newSpeed = Math.hypot(this.vx, this.vy);
-                    if (newSpeed > MAX_SPEED) {
-                        this.vx *= MAX_SPEED / newSpeed;
-                        this.vy *= MAX_SPEED / newSpeed;
-                        newSpeed = MAX_SPEED;
-                    }
-                    if (newSpeed > 0) {
-                        const decel = Math.min(newSpeed, KINETIC_FRICTION_DECEL * k);
-                        this.vx -= (this.vx / newSpeed) * decel;
-                        this.vy -= (this.vy / newSpeed) * decel;
-                    }
-                    const damp = Math.pow(AIR_DAMPING, k);
-                    this.vx *= damp;
-                    this.vy *= damp;
-
-                    if (Math.hypot(this.vx, this.vy) < 0.06 && forceMag < STATIC_FRICTION_THRESHOLD) {
-                        this.vx = 0; this.vy = 0;
-                    }
-                }
-
-                this.x += this.vx * k;
-                this.y += this.vy * k;
-                this.angle += this.angularVelocity * k;
-                this.angularVelocity *= Math.pow(0.96, k);
-
-                const restitution = 0.78;
-                const minX = RAIL_MARGIN + this.radius;
-                const maxX = width - RAIL_MARGIN - this.radius;
-                const minY = RAIL_MARGIN + this.radius;
-                const maxY = height - RAIL_MARGIN - this.radius;
-
-                if (this.x < minX) {
-                    this.x = minX;
-                    if (this.vx < -0.6) wallHit(Math.abs(this.vx));
-                    this.vx = -this.vx * restitution;
-                    this.angularVelocity += this.vy * 0.002;
-                } else if (this.x > maxX) {
-                    this.x = maxX;
-                    if (this.vx > 0.6) wallHit(Math.abs(this.vx));
-                    this.vx = -this.vx * restitution;
-                    this.angularVelocity -= this.vy * 0.002;
-                }
-
-                if (this.y < minY) {
-                    this.y = minY;
-                    if (this.vy < -0.6) wallHit(Math.abs(this.vy));
-                    this.vy = -this.vy * restitution;
-                    this.angularVelocity -= this.vx * 0.002;
-                } else if (this.y > maxY) {
-                    this.y = maxY;
-                    if (this.vy > 0.6) wallHit(Math.abs(this.vy));
-                    this.vy = -this.vy * restitution;
-                    this.angularVelocity += this.vx * 0.002;
-                }
-            }
-
-            draw() {
-                ctx.save();
-                ctx.translate(this.x, this.y);
-                ctx.scale(this.scale, this.scale);
-                if (this.scale > 1) this.scale = Math.max(1, this.scale - 0.02);
-
-                ctx.save();
-                ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-                ctx.beginPath();
-                ctx.arc(3 + gravX * 6, 4 + gravY * 6, this.radius, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.restore();
-
-                if (this.type === 'star') ctx.rotate(this.angle);
-
-                ctx.fillStyle = this.color;
-                ctx.strokeStyle = '#ffffff';
-                ctx.lineWidth = 5;
-
-                if (this.type === 'circle') {
-                    ctx.beginPath();
-                    ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
-                    ctx.fill();
-                    ctx.stroke();
-                    this.drawFace();
-                } else if (this.type === 'star') {
-                    this.drawStarPath(5, this.radius, this.radius * 0.52);
-                    ctx.fill();
-                    ctx.stroke();
-                }
-                ctx.restore();
-            }
-
-            drawFace() {
-                ctx.fillStyle = '#ffffff';
-                ctx.beginPath();
-                ctx.arc(-this.radius * 0.3, -this.radius * 0.1, this.radius * 0.15, 0, Math.PI * 2);
-                ctx.arc(this.radius * 0.3, -this.radius * 0.1, this.radius * 0.15, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.fillStyle = '#1a1a2e';
-                ctx.beginPath();
-                ctx.arc(-this.radius * 0.3, -this.radius * 0.1, this.radius * 0.07, 0, Math.PI * 2);
-                ctx.arc(this.radius * 0.3, -this.radius * 0.1, this.radius * 0.07, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.strokeStyle = '#1a1a2e';
-                ctx.lineWidth = 4;
-                ctx.beginPath();
-                ctx.arc(0, 0, this.radius * 0.4, 0.1 * Math.PI, 0.9 * Math.PI);
-                ctx.stroke();
-            }
-
-            drawStarPath(points, outer, inner) {
-                ctx.beginPath();
-                let rot = Math.PI / 2 * 3;
-                let step = Math.PI / points;
-                ctx.moveTo(0, 0 - outer);
-                for (let i = 0; i < points; i++) {
-                    let x = Math.cos(rot) * outer; let y = Math.sin(rot) * outer;
-                    ctx.lineTo(x, y); rot += step;
-                    x = Math.cos(rot) * inner; y = Math.sin(rot) * inner;
-                    ctx.lineTo(x, y); rot += step;
-                }
-                ctx.lineTo(0, 0 - outer);
-                ctx.closePath();
-            }
-
-            contains(px, py) {
-                const dx = px - this.x; const dy = py - this.y;
-                return (dx * dx + dy * dy) <= (this.radius * this.radius);
-            }
+    if (!glOK) {
+        for (const b of order) {
+            const c = b.look.a;
+            fx.fillStyle = `rgb(${c.map(v => Math.round(v * 255)).join(',')})`;
+            fx.beginPath(); fx.arc(b.x, b.y, b.r, 0, Math.PI * 2); fx.fill();
         }
+        return;
+    }
+    gl.viewport(0, 0, glC.width, glC.height);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform2f(U.uRes, W, H);
+    gl.uniform3fv(U.uFelt, FELT);
 
-        function resolveCollisions() {
-            const restitution = 0.88;
-            for (let i = 0; i < toys.length; i++) {
-                for (let j = i + 1; j < toys.length; j++) {
-                    const a = toys[i]; const b = toys[j];
-                    const dx = b.x - a.x; const dy = b.y - a.y;
-                    const dist = Math.hypot(dx, dy);
-                    const minDist = a.radius + b.radius;
+    gl.uniform1f(U.uMode, 0);
+    for (const b of order) {
+        const s = 1 + 0.07 * b.lift;
+        const coin = b.kind === 'coin';
+        const ox = (coin ? 0.05 : 0.12) * b.r + b.lift * 0.25 * b.r;
+        const oy = (coin ? 0.08 : 0.18) * b.r + b.lift * 0.35 * b.r;
+        gl.uniform2f(U.uCenter, b.x + ox, b.y + oy);
+        gl.uniform1f(U.uSize, b.r * s * (coin ? 1.15 : 1.35));
+        const glass = b.look.mode === 4 || b.look.mode === 5;
+        gl.uniform1f(U.uShadow, (glass ? 0.32 : 0.5) * (1 - 0.3 * b.lift));
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    for (const b of order) {
+        const L = b.look, s = 1 + 0.07 * b.lift;
+        gl.uniform1f(U.uMode, L.mode);
+        gl.uniform2f(U.uCenter, b.x, b.y);
+        gl.uniform1f(U.uSize, b.r * s);
+        gl.uniform1f(U.uPx, b.r * s * DPR);
+        gl.uniform1f(U.uSeed, b.seed);
+        gl.uniform3fv(U.uA, L.a); gl.uniform3fv(U.uB, L.b || L.a); gl.uniform3fv(U.uC, L.c || L.a);
+        gl.uniform3fv(U.uTint, L.tint || [1, 1, 1]);
+        gl.uniformMatrix3fv(U.uRot, false, rotRowMajor(b.q));
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+}
 
-                    if (dist < minDist && dist > 0.0001) {
-                        const nx = dx / dist; const ny = dy / dist;
-                        const overlap = minDist - dist;
-                        const aPinned = a.activePointerId !== null;
-                        const bPinned = b.activePointerId !== null;
+// =====================================================================
+//  FIREWORKS
+// =====================================================================
+const particles = [];
+const PALETTES = [['#ff6b6b', '#ffe66d', '#ffffff'], ['#4ecdc4', '#a8e6cf', '#ffffff'],
+                  ['#ff9f43', '#ff6b6b', '#feca57'], ['#a29bfe', '#fd79a8', '#ffeaa7']];
+function spawnFirework(x, y) {
+    const pal = PALETTES[Math.floor(Math.random() * PALETTES.length)];
+    for (let i = 0; i < 32; i++) {
+        const a = Math.random() * Math.PI * 2, s = 2 + Math.random() * 6.5;
+        particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, alpha: 1,
+            decay: 0.016 + Math.random() * 0.018, size: 4 + Math.random() * 5, color: pal[i % pal.length] });
+    }
+    fireworkSound(); buzz(30);
+}
+function drawParticles() {
+    for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.vx *= 0.96; p.vy = p.vy * 0.96 + 0.12; p.x += p.vx; p.y += p.vy; p.alpha -= p.decay;
+        if (p.alpha <= 0) { particles.splice(i, 1); continue; }
+        fx.globalAlpha = p.alpha; fx.fillStyle = p.color;
+        fx.beginPath(); fx.arc(p.x, p.y, p.size, 0, Math.PI * 2); fx.fill();
+    }
+    fx.globalAlpha = 1;
+}
 
-                        if (aPinned && !bPinned) {
-                            b.x += nx * overlap; b.y += ny * overlap;
-                        } else if (!aPinned && bPinned) {
-                            a.x -= nx * overlap; a.y -= ny * overlap;
-                        } else {
-                            const totalMass = a.mass + b.mass;
-                            a.x -= nx * overlap * (b.mass / totalMass);
-                            a.y -= ny * overlap * (b.mass / totalMass);
-                            b.x += nx * overlap * (a.mass / totalMass);
-                            b.y += ny * overlap * (a.mass / totalMass);
-                        }
+// =====================================================================
+//  INPUT
+// =====================================================================
+const pointers = new Map();
+const DRAG_THRESHOLD = 14;
 
-                        const rvx = b.vx - a.vx; const rvy = b.vy - a.vy;
-                        const velAlongNormal = rvx * nx + rvy * ny;
-                        if (velAlongNormal > 0) continue;
+function clampTarget(b, x, y) {
+    return [Math.max(RAIL + b.r, Math.min(W - RAIL - b.r, x)), Math.max(RAIL + b.r, Math.min(H - RAIL - b.r, y))];
+}
 
-                        const invMassA = aPinned ? 0 : 1 / a.mass;
-                        const invMassB = bPinned ? 0 : 1 / b.mass;
-                        if (invMassA + invMassB === 0) continue;
+fxC.addEventListener('pointerdown', (e) => {
+    ensureAudio();
+    const x = e.clientX, y = e.clientY;
+    let hit = null, best = Infinity;
+    for (const b of bodies) {
+        if (b.held) continue;
+        const d = Math.hypot(b.x - x, b.y - y);
+        if (d < b.r * 1.2 + 6 && d / b.r < best) { best = d / b.r; hit = b; }
+    }
+    if (hit) {
+        const [tx, ty] = clampTarget(hit, x, y);
+        hit.held = { x: tx, y: ty };
+        grabSound(hit);
+    }
+    pointers.set(e.pointerId, { body: hit, sx: x, sy: y, lx: x, ly: y, lt: performance.now(), vx: 0, vy: 0, moved: false });
+    try { fxC.setPointerCapture(e.pointerId); } catch (err) {}
+});
 
-                        const impulse = -(1 + restitution) * velAlongNormal / (invMassA + invMassB);
-                        const impulseX = impulse * nx; const impulseY = impulse * ny;
+fxC.addEventListener('pointermove', (e) => {
+    const st = pointers.get(e.pointerId);
+    if (!st) return;
+    const x = e.clientX, y = e.clientY, now = performance.now();
+    const dt = Math.max(4, now - st.lt) / 1000;
+    if (!st.moved && Math.hypot(x - st.sx, y - st.sy) > DRAG_THRESHOLD) st.moved = true;
+    st.vx = st.vx * 0.5 + ((x - st.lx) / dt) * 0.5;
+    st.vy = st.vy * 0.5 + ((y - st.ly) / dt) * 0.5;
+    if (st.body) {
+        const [tx, ty] = clampTarget(st.body, x, y);
+        st.body.held.x = tx; st.body.held.y = ty;
+    } else if (manualTiltMode) {
+        gravX = Math.max(-1, Math.min(1, gravX + (x - st.lx) * 0.008));
+        gravY = Math.max(-1, Math.min(1, gravY + (y - st.ly) * 0.008));
+    }
+    st.lx = x; st.ly = y; st.lt = now;
+});
 
-                        if (!aPinned) {
-                            a.vx -= impulseX * invMassA; a.vy -= impulseY * invMassA;
-                            a.angularVelocity += (nx * impulseY - ny * impulseX) * 0.00001;
-                        }
-                        if (!bPinned) {
-                            b.vx += impulseX * invMassB; b.vy += impulseY * invMassB;
-                            b.angularVelocity -= (nx * impulseY - ny * impulseX) * 0.00001;
-                        }
-
-                        const impactSpeed = Math.abs(velAlongNormal);
-                        if (impactSpeed > 1.0) {
-                            playClackSound(impactSpeed);
-                            if (impactSpeed > 6 && Math.random() < 0.35) triggerHaptic(18);
-                        }
-                    }
-                }
-            }
+function endPointer(e) {
+    const st = pointers.get(e.pointerId);
+    if (!st) return;
+    pointers.delete(e.pointerId);
+    const b = st.body;
+    if (b) {
+        b.held = null;
+        if (st.moved && performance.now() - st.lt < 80) {
+            const s = Math.hypot(st.vx, st.vy), max = CFG.MAX_SPEED * 0.9;
+            const k = s > max ? max / s : 1;
+            b.vx = st.vx * k; b.vy = st.vy * k;
         }
+        if (b.kind === 'marble' && !planar) { b.wx = b.vy / b.r; b.wy = -b.vx / b.r; }
+    } else if (!st.moved) {
+        spawnFirework(e.clientX, e.clientY);
+    }
+}
+fxC.addEventListener('pointerup', endPointer);
+fxC.addEventListener('pointercancel', endPointer);
 
-        const toys = [
-            new Toy(width * 0.28, height * 0.30, 58, '#ff6b6b', 'circle'),
-            new Toy(width * 0.72, height * 0.32, 66, '#4ecdc4', 'star'),
-            new Toy(width * 0.50, height * 0.52, 62, '#ffe66d', 'circle'),
-            new Toy(width * 0.25, height * 0.72, 54, '#ff9f43', 'star'),
-            new Toy(width * 0.74, height * 0.70, 56, '#a29bfe', 'circle')
-        ];
+// =====================================================================
+//  MAIN LOOP
+// =====================================================================
+function drawGravityIndicator() {
+    const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.16;
+    bg.save(); bg.translate(cx, cy);
+    bg.strokeStyle = 'rgba(255,255,255,0.07)'; bg.lineWidth = 3;
+    bg.beginPath(); bg.arc(0, 0, R, 0, Math.PI * 2); bg.stroke();
+    const m = Math.min(1, Math.hypot(gravX, gravY));
+    if (m > 0.04) {
+        bg.rotate(Math.atan2(gravY, gravX));
+        const len = Math.max(24, m * (R - 10));
+        bg.strokeStyle = bg.fillStyle = 'rgba(255,255,255,0.12)';
+        bg.lineWidth = 5; bg.lineCap = 'round';
+        bg.beginPath(); bg.moveTo(0, 0); bg.lineTo(len - 12, 0); bg.stroke();
+        bg.beginPath(); bg.moveTo(len, 0); bg.lineTo(len - 16, -10); bg.lineTo(len - 12, 0); bg.lineTo(len - 16, 10);
+        bg.closePath(); bg.fill();
+    }
+    bg.restore();
+}
 
-        const pointers = new Map();
-        const DRAG_THRESHOLD = 14;
+let lastT = performance.now();
+const STEP = 1 / 240;
+function frame(now) {
+    const dt = Math.min(1 / 30, Math.max(0, (now - lastT) / 1000));
+    lastT = now;
+    consumeShake();
+    const n = Math.max(1, Math.min(8, Math.ceil(dt / STEP)));
+    for (let i = 0; i < n; i++) step(dt / n);
+    updateLoopSounds();
 
-        canvas.addEventListener('pointerdown', (e) => {
-            const rect = canvas.getBoundingClientRect();
-            const x = e.clientX - rect.left;
-            const y = e.clientY - rect.top;
+    bg.setTransform(1, 0, 0, 1, 0, 0);
+    bg.drawImage(tableC, 0, 0);
+    bg.setTransform(DPR, 0, 0, DPR, 0, 0);
+    drawGravityIndicator();
+    fx.clearRect(0, 0, W, H);
+    renderToys();
+    drawParticles();
+    requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
 
-            let hitToy = null;
-            for (let i = toys.length - 1; i >= 0; i--) {
-                if (toys[i].contains(x, y) && toys[i].activePointerId === null) {
-                    hitToy = toys[i];
-                    hitToy.activePointerId = e.pointerId;
-                    hitToy.vx = 0; hitToy.vy = 0;
-                    hitToy.scale = 1.12;
-                    playPopSound(320 + (i * 120));
-                    if (Math.random() < 0.4) triggerHaptic(22);
-                    const popped = toys.splice(i, 1)[0];
-                    toys.push(popped);
-                    break;
-                }
-            }
+// =====================================================================
+//  BUTTONS
+// =====================================================================
+const modeBtn = document.getElementById('mode-btn');
+modeBtn.addEventListener('click', () => setPlanar(!planar));
+setPlanar(true);
 
-            pointers.set(e.pointerId, {
-                toy: hitToy,
-                startX: x, startY: y,
-                lastX: x, lastY: y,
-                lastTime: performance.now(),
-                throwVx: 0, throwVy: 0,
-                moved: false
-            });
-        });
+const fsBtn = document.getElementById('fullscreen-btn');
+fsBtn.addEventListener('click', async () => {
+    await requestSensorPermissions();
+    if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen().catch(() => {});
+        try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock(screen.orientation.type || 'portrait-primary'); } catch (e) {}
+    }
+    if ('wakeLock' in navigator) await navigator.wakeLock.request('screen').catch(() => {});
+});
 
-        canvas.addEventListener('pointermove', (e) => {
-            const state = pointers.get(e.pointerId);
-            if (!state) return;
-            const rect = canvas.getBoundingClientRect();
-            const x = e.clientX - rect.left;
-            const y = e.clientY - rect.top;
-            const now = performance.now();
-            const dt = Math.max(8, now - state.lastTime);
-
-            const dxTotal = x - state.startX;
-            const dyTotal = y - state.startY;
-            if (!state.moved && (dxTotal * dxTotal + dyTotal * dyTotal) > (DRAG_THRESHOLD * DRAG_THRESHOLD)) {
-                state.moved = true;
-            }
-
-            if (state.toy) {
-                const minX = RAIL_MARGIN + state.toy.radius;
-                const maxX = width - RAIL_MARGIN - state.toy.radius;
-                const minY = RAIL_MARGIN + state.toy.radius;
-                const maxY = height - RAIL_MARGIN - state.toy.radius;
-                const clampedX = Math.max(minX, Math.min(maxX, x));
-                const clampedY = Math.max(minY, Math.min(maxY, y));
-
-                const instantVx = ((clampedX - state.lastX) / dt) * 16.67;
-                const instantVy = ((clampedY - state.lastY) / dt) * 16.67;
-                state.throwVx = state.throwVx * 0.5 + instantVx * 0.5;
-                state.throwVy = state.throwVy * 0.5 + instantVy * 0.5;
-
-                state.toy.vx = state.throwVx * 0.6;
-                state.toy.vy = state.throwVy * 0.6;
-                state.toy.x = clampedX;
-                state.toy.y = clampedY;
-            } else if (manualTiltMode) {
-                // If background dragged and sensors aren't active, use drag as manual tilt vector
-                const dx = (x - state.lastX) * 0.08;
-                const dy = (y - state.lastY) * 0.08;
-                gravX = Math.max(-1, Math.min(1, gravX + dx));
-                gravY = Math.max(-1, Math.min(1, gravY + dy));
-            }
-
-            state.lastX = x; state.lastY = y; state.lastTime = now;
-        });
-
-        function endTouch(e) {
-            const state = pointers.get(e.pointerId);
-            if (!state) return;
-            const rect = canvas.getBoundingClientRect();
-            const x = e.clientX - rect.left;
-            const y = e.clientY - rect.top;
-
-            if (!state.moved && !state.toy) {
-                spawnFirework(x, y);
-            }
-
-            if (state.toy) {
-                const sinceLastMove = performance.now() - state.lastTime;
-                if (state.moved && sinceLastMove < 80) {
-                    const maxThrow = 26;
-                    state.toy.vx = Math.max(-maxThrow, Math.min(maxThrow, state.throwVx));
-                    state.toy.vy = Math.max(-maxThrow, Math.min(maxThrow, state.throwVy));
-                } else {
-                    state.toy.vx = 0; state.toy.vy = 0;
-                }
-                state.toy.activePointerId = null;
-            }
-            pointers.delete(e.pointerId);
-        }
-
-        canvas.addEventListener('pointerup', endTouch);
-        canvas.addEventListener('pointercancel', endTouch);
-
-        function drawGravityIndicator() {
-            const cx = width * 0.5; const cy = height * 0.5;
-            const ringRadius = Math.min(width, height) * 0.16;
-            ctx.save();
-            ctx.translate(cx, cy);
-
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-            ctx.lineWidth = 3;
-            ctx.beginPath(); ctx.arc(0, 0, ringRadius, 0, Math.PI * 2); ctx.stroke();
-
-            const mag = Math.hypot(gravX, gravY);
-            const clampedMag = Math.min(1, mag);
-
-            if (clampedMag < 0.04) {
-                ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-                ctx.beginPath(); ctx.arc(0, 0, 7, 0, Math.PI * 2); ctx.fill();
-            } else {
-                const angle = Math.atan2(gravY, gravX);
-                const arrowLen = Math.max(24, clampedMag * (ringRadius - 10));
-                const isSliding = (clampedMag * 0.75) >= 0.12;
-
-                ctx.rotate(angle);
-                const arrowColor = isSliding ? 'rgba(255, 230, 109, 0.75)' : 'rgba(255, 255, 255, 0.35)';
-                ctx.strokeStyle = arrowColor; ctx.fillStyle = arrowColor;
-                ctx.lineWidth = 5; ctx.lineCap = 'round';
-
-                ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(arrowLen - 12, 0); ctx.stroke();
-                ctx.beginPath();
-                ctx.moveTo(arrowLen, 0);
-                ctx.lineTo(arrowLen - 16, -10);
-                ctx.lineTo(arrowLen - 12, 0);
-                ctx.lineTo(arrowLen - 16, 10);
-                ctx.closePath(); ctx.fill();
-            }
-            ctx.restore();
-        }
-
-        function drawTable() {
-            ctx.fillStyle = '#1b4332';
-            ctx.fillRect(0, 0, width, height);
-
-            ctx.strokeStyle = '#2d6a4f';
-            ctx.lineWidth = 6;
-            ctx.strokeRect(RAIL_MARGIN, RAIL_MARGIN, width - RAIL_MARGIN * 2, height - RAIL_MARGIN * 2);
-
-            ctx.strokeStyle = '#5c3a21';
-            ctx.lineWidth = RAIL_MARGIN * 1.4;
-            ctx.strokeRect(0, 0, width, height);
-
-            ctx.fillStyle = '#d4a373';
-            const corners = [
-                [RAIL_MARGIN * 0.55, RAIL_MARGIN * 0.55],
-                [width - RAIL_MARGIN * 0.55, RAIL_MARGIN * 0.55],
-                [RAIL_MARGIN * 0.55, height - RAIL_MARGIN * 0.55],
-                [width - RAIL_MARGIN * 0.55, height - RAIL_MARGIN * 0.55]
-            ];
-            corners.forEach(([cx, cy]) => {
-                ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fill();
-            });
-
-            drawGravityIndicator();
-        }
-
-        let lastFrame = performance.now();
-        function animate(now) {
-            const k = Math.min(2, Math.max(0.25, (now - lastFrame) / 16.67));
-            lastFrame = now;
-            drawTable();
-            consumeShake();
-            const subSteps = 3; // fast throws need small steps so toys don't pass through each other
-            for (let s = 0; s < subSteps; s++) {
-                toys.forEach(toy => toy.updatePhysics(k / subSteps));
-                resolveCollisions();
-            }
-            toys.forEach(toy => toy.draw());
-            for (let i = particles.length - 1; i >= 0; i--) {
-                particles[i].update();
-                particles[i].draw();
-                if (particles[i].alpha <= 0) particles.splice(i, 1);
-            }
-            requestAnimationFrame(animate);
-        }
-        requestAnimationFrame(animate);
-
-        // Button action
-        const fsBtn = document.getElementById('fullscreen-btn');
-        fsBtn.addEventListener('click', async () => {
-            await requestSensorPermissions();
-            if (!document.fullscreenElement) {
-                await document.documentElement.requestFullscreen().catch(() => {});
-                try {
-                    if (screen.orientation && screen.orientation.lock) {
-                        await screen.orientation.lock(screen.orientation.type || 'portrait-primary');
-                    }
-                } catch (e) {}
-                fsBtn.innerText = "Play!";
-            }
-            if ('wakeLock' in navigator) {
-                await navigator.wakeLock.request('screen').catch(() => {});
-            }
-        });
-    </script>
+// testing hook (harmless): window.__toy lets a test page poke the physics
+window.__toy = { bodies, setGrav: (x, y) => { gravX = x; gravY = y; }, setPlanar, step };
+}
+</script>
 </body>
 </html>
