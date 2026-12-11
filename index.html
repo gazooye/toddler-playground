@@ -57,7 +57,7 @@
 <canvas id="fx"></canvas>
 
 <div id="ui-overlay">
-    <div id="hud" class="hud-box">Tap Play for sensors</div>
+    <div id="hud" class="hud-box">Starting sensors…</div>
     <div class="btns">
         <button id="menu-btn" class="btn" aria-label="Settings">⚙</button>
         <button id="fullscreen-btn" class="btn">Play!</button>
@@ -85,10 +85,17 @@
 // =====================================================================
 //  SETTINGS (menu) + TUNING
 // =====================================================================
-const DEFAULTS = { mode: 'planar', size: 100, gravity: 25, shake: 220, depth: 220 };
+const DEFAULTS = { mode: 'real', size: 100, gravity: 25, shake: 220, depth: 220 };
 let S = { ...DEFAULTS };
-try { Object.assign(S, JSON.parse(localStorage.getItem('toddlerPlayground.v9') || '{}')); } catch (e) {}
-function saveSettings() { try { localStorage.setItem('toddlerPlayground.v9', JSON.stringify(S)); } catch (e) {} }
+try {
+    const saved = localStorage.getItem('toddlerPlayground.v10');
+    if (saved) Object.assign(S, JSON.parse(saved));
+    else {   // keep older slider choices, but start in Realistic 3D
+        const old = JSON.parse(localStorage.getItem('toddlerPlayground.v9') || '{}');
+        delete old.mode; Object.assign(S, old);
+    }
+} catch (e) {}
+function saveSettings() { try { localStorage.setItem('toddlerPlayground.v10', JSON.stringify(S)); } catch (e) {} }
 
 const CFG = {
     SHAKE_DEADZONE: 0.06,   // g, ignores hand tremor
@@ -406,6 +413,19 @@ function handleDeviceOrientation(e) {
     if (t - lastHud > 300) { lastHud = t; hud.innerText = `Orient B${e.beta.toFixed(0)} G${e.gamma.toFixed(0)}`; }
 }
 
+function startSensors() {
+    window.addEventListener('devicemotion', handleDeviceMotion);
+    window.addEventListener('deviceorientation', handleDeviceOrientation);
+    clearTimeout(startSensors.timer);
+    startSensors.timer = setTimeout(() => {
+        if (!sensorsActive) {
+            const ios = typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function';
+            hud.innerText = ios ? 'Tap anywhere to allow motion' : 'Sensors blocked: drag background to tilt';
+            manualTiltMode = true;
+        }
+    }, 1500);
+}
+
 async function requestSensorPermissions() {
     ensureAudio();
     try {
@@ -414,12 +434,13 @@ async function requestSensorPermissions() {
         if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function')
             await DeviceOrientationEvent.requestPermission();
     } catch (e) {}
-    window.addEventListener('devicemotion', handleDeviceMotion);
-    window.addEventListener('deviceorientation', handleDeviceOrientation);
-    setTimeout(() => {
-        if (!sensorsActive) { hud.innerText = 'Sensors blocked: drag background to tilt'; manualTiltMode = true; }
-    }, 1200);
+    startSensors();
 }
+
+// Sensors start on load (Android/Chrome needs no permission). iPhones only allow
+// motion after a tap, so the first touch anywhere asks for it.
+startSensors();
+window.addEventListener('pointerdown', () => { if (!sensorsActive) requestSensorPermissions(); }, { once: true, capture: true });
 
 // =====================================================================
 //  TOYS
