@@ -82,8 +82,10 @@
     <label class="row"><span>Shake strength <b id="v-shake"></b></span><input id="s-shake" type="range" min="0" max="400" step="10"></label>
     <label class="row"><span>Box depth <b id="v-depth"></b></span><input id="s-depth" type="range" min="110" max="400" step="10"></label>
     <label class="row"><span>Hole size <b id="v-hole"></b></span><input id="s-hole" type="range" min="0" max="120" step="4"></label>
+    <label class="row"><span>Felt grip <b id="v-feltGrip"></b></span><input id="s-feltGrip" type="range" min="5" max="120" step="5"></label>
+    <label class="row"><span>Marble grip <b id="v-toyGrip"></b></span><input id="s-toyGrip" type="range" min="0" max="300" step="10"></label>
     <div class="row"><span>Rendering <b id="v-res"></b></span></div>
-    <div class="note">Rendering adjusts itself to keep the motion smooth. Box depth is in marble widths and only matters in Realistic 3D. Hole size is a share of a coin's width. Hold a finger on the empty felt to bring back toys that fell in.</div>
+    <div class="note">Rendering adjusts itself to keep the motion smooth. Box depth is in marble widths and only matters in Realistic 3D. Hole size is a share of a coin's width. Hold a finger on the empty felt to bring back toys that fell in. Felt grip: how soon marbles roll to a stop on the felt (low = they keep creeping). Marble grip: how quickly marbles resting on each other stop turning.</div>
     <button id="fs-toggle" class="btn">Full screen</button>
     <button id="menu-close" class="btn">Done</button>
 </div>
@@ -93,7 +95,7 @@
 // =====================================================================
 //  SETTINGS (menu) + TUNING
 // =====================================================================
-const DEFAULTS = { mode: 'real', size: 100, gravity: 25, shake: 220, depth: 220, hole: 88, holeX: 0.5, holeY: 0.2 };
+const DEFAULTS = { mode: 'real', size: 100, gravity: 25, shake: 220, depth: 220, hole: 88, holeX: 0.5, holeY: 0.2, feltGrip: 40, toyGrip: 150 };
 let S = { ...DEFAULTS };
 try {
     const saved = localStorage.getItem('toddlerPlayground.v10');
@@ -110,15 +112,14 @@ const CFG = {
     SHAKE_REF: 0.5,         // shake strength scale (fixed, independent of the Gravity setting)
     GRAVITY_FOLLOW: 0.06,   // how fast the tilt estimate follows the sensor
     MAX_SPEED: 3200,        // px/s
-    ROLL_RESIST: 0.04,      // felt rolling resistance (fraction of g): soft toy felt, marbles roll to a stop
-    ROLL_STICK: 0.05,       // tilt (g, about 3°) below which a resting marble stays put
+    // felt rolling resistance and marble-on-marble rolling friction are menu settings: S.feltGrip, S.toyGrip
     COIN_STATIC: 0.30,      // planar mode: tilt (g) needed to start a coin sliding
     COIN_KINETIC: 0.22,     // planar mode: coin sliding friction
     DRAG_STIFFNESS: 28,
     ROLL_GRAB: 0.45,        // grab a marble further than this from its middle (share of radius) to roll it instead of lifting
     DRAG_MAX_SPEED: 2600,
     HELD_MASS_FACTOR: 5,    // a dragged toy pushes like it's 5x heavier (never infinitely)
-    SOLVER_ITERS: 6,
+    SOLVER_ITERS: 10,
     COIN_FLAT_ZONE: 0.25,   // held within this share of the radius: the coin stays flat
     COIN_EDGE_ZONE: 0.75,   // held beyond this share: it hangs vertically (in between: a matching angle)
     HANG_STIFF: 150,        // how firmly a held coin returns to its hanging angle
@@ -988,6 +989,37 @@ function playContactSound(c, speed) {
     else if (c.type === 'lid') glassTapSound(c.B, speed);
 }
 
+// Rolling + twisting friction at a contact (Marble grip setting). Solved together with sliding friction,
+// so a marble resting on others (or against a wall) stops turning instead of spinning in place forever.
+function angVel(b) { return b ? [b.wx, b.wy, b.wz] : [0, 0, 0]; }
+function applyAng(b, x, y, z, sign) {
+    if (!b) return;
+    const d = invI(b, x, y, z);
+    b.wx += sign * d[0]; b.wy += sign * d[1]; b.wz += sign * d[2];
+}
+function rollFriction(c) {
+    const wa = angVel(c.A), wb = angVel(c.B);
+    const rx = wb[0] - wa[0], ry = wb[1] - wa[1], rz = wb[2] - wa[2];
+    const wn = rx * c.nx + ry * c.ny + rz * c.nz;
+    // two parts: rolling (turning across the contact) and twisting (turning about the contact normal)
+    for (const part of [0, 1]) {
+        let ux, uy, uz, lim;
+        if (part === 0) { ux = rx - wn * c.nx; uy = ry - wn * c.ny; uz = rz - wn * c.nz; lim = c.rollMu * c.jn * c.rollR; }
+        else { ux = wn * c.nx; uy = wn * c.ny; uz = wn * c.nz; lim = c.rollMu * c.jn * c.rollR * 0.5; }
+        const m = Math.hypot(ux, uy, uz);
+        if (m < 1e-6) continue;
+        const dx = ux / m, dy = uy / m, dz = uz / m;
+        const ia = c.A ? invI(c.A, dx, dy, dz) : [0, 0, 0], ib = c.B ? invI(c.B, dx, dy, dz) : [0, 0, 0];
+        const k = dx * (ia[0] + ib[0]) + dy * (ia[1] + ib[1]) + dz * (ia[2] + ib[2]);
+        if (k <= 0) continue;
+        const key = part === 0 ? 'lr' : 'lt';
+        const acc = Math.min(lim, (c[key] || 0) + m / k);   // accumulated angular impulse, capped by grip
+        const L = acc - (c[key] || 0); c[key] = acc;
+        applyAng(c.A, dx * L, dy * L, dz * L, 1);
+        applyAng(c.B, dx * L, dy * L, dz * L, -1);
+    }
+}
+
 // joints: a held coin is pulled by the exact point the finger grabbed
 function solve(C, h, aMag, joints) {
     const quiet = Math.max(80, 2 * aMag * h);   // ignore the tiny "approach" that gravity adds each step
@@ -998,6 +1030,14 @@ function solve(C, h, aMag, joints) {
         const hits = vn < -quiet && vn * h < c.pen;   // will really collide this step
         if (hits) { c.bias = -c.e * vn; playContactSound(c, -vn); }
         else c.bias = c.pen < 0 ? c.pen / h : 0;      // small gap: only stop it from closing past touching
+    }
+    const grip = S.toyGrip / 1000;
+    for (const c of C) {
+        const marble = (c.A && c.A.kind === 'marble') || (c.B && c.B.kind === 'marble');
+        // felt: Felt grip; other toys, walls and the screen glass: Marble grip. Not for a toy in the hand.
+        const held = (c.A && c.A.held) || (c.B && c.B.held);
+        c.rollMu = planar || !marble || held ? 0 : c.type === 'floor' ? S.feltGrip / 1000 : grip;
+        c.rollR = Math.min(c.A ? c.A.r : Infinity, c.B ? c.B.r : Infinity);
     }
     for (let it = 0; it < CFG.SOLVER_ITERS; it++) {
         for (const c of C) {
@@ -1024,6 +1064,7 @@ function solve(C, h, aMag, joints) {
             c.tx = ax; c.ty = ay; c.tz = az;
             applyImp(c.A, c.rA, px, py, pz, -1);
             applyImp(c.B, c.rB, px, py, pz, 1);
+            if (c.rollMu > 0) rollFriction(c);
         }
         for (const j of joints) {   // pull the grabbed point toward the finger, with a force limit
             for (let ax = 0; ax < 3; ax++) {
@@ -1123,7 +1164,9 @@ function step(h) {
             let dvx = (b.held.x + b.held.ox - b.x) * CFG.DRAG_STIFFNESS, dvy = (b.held.y + b.held.oy - b.y) * CFG.DRAG_STIFFNESS;
             const s = Math.hypot(dvx, dvy);
             if (s > CFG.DRAG_MAX_SPEED) { dvx *= CFG.DRAG_MAX_SPEED / s; dvy *= CFG.DRAG_MAX_SPEED / s; }
-            b.vx = dvx; b.vy = dvy; b.vz += az * h;
+            b.vx = dvx; b.vy = dvy;
+            // stays down on the felt and pushes others aside (except over the hole, where it can drop in)
+            if (Math.hypot(b.x - hole.x, b.y - hole.y) > hole.r) b.vz = (restZ(b) - b.z) * CFG.DRAG_STIFFNESS; else b.vz += az * h;
             b.wx = b.vy / b.r; b.wy = -b.vx / b.r; b.wz *= Math.exp(-h * 4);
             continue;
         }
@@ -1140,8 +1183,8 @@ function step(h) {
         b.vx += ax * h; b.vy += ay * h;
         if (planar) {
             const sp = Math.hypot(b.vx, b.vy);
-            const stick = b.kind === 'coin' ? CFG.COIN_STATIC : CFG.ROLL_STICK;
-            const kin = b.kind === 'coin' ? CFG.COIN_KINETIC : CFG.ROLL_RESIST;
+            const stick = b.kind === 'coin' ? CFG.COIN_STATIC : S.feltGrip / 1000 * 1.25;
+            const kin = b.kind === 'coin' ? CFG.COIN_KINETIC : S.feltGrip / 1000;
             if (sp < 5 && aXY < stick * Np) { b.vx = 0; b.vy = 0; }
             else if (sp > 0) { const d = Math.min(sp, kin * Np * h); b.vx -= b.vx / sp * d; b.vy -= b.vy / sp * d; }
             b.wz *= Math.exp(-h * (b.kind === 'coin' ? 4 : 1.2));
@@ -1165,14 +1208,12 @@ function step(h) {
         for (const b of bodies) {
             b.onFloor = b.floorJ > 0;
             if (b.held || b.supJ <= 0) continue;
-            const N = b.supJ * b.im / h;
             if (b.kind === 'coin') { const k = Math.exp(-h * 0.4); b.wx *= k; b.wy *= k; b.wz *= k; continue; }
+            const Nf = b.floorJ * b.im / h;                              // pressed onto the felt
+            // felt: rolling resistance (Felt grip setting) and the tilt below which a resting marble stays put
+            const rr = S.feltGrip / 1000, stick = rr * 1.25;
             const sp = Math.hypot(b.vx, b.vy);
-            if (b.onFloor && sp < 4 && aXY < CFG.ROLL_STICK * N) { b.vx = b.vy = 0; b.wx = b.wy = 0; }
-            else if (sp > 0) {
-                const k = Math.max(0, 1 - CFG.ROLL_RESIST * N * h / sp);
-                b.vx *= k; b.vy *= k; b.wx *= k; b.wy *= k;
-            }
+            if (b.onFloor && sp < 4 && aXY < stick * Nf) { b.vx = b.vy = 0; b.wx = b.wy = 0; }   // (rolling resistance itself is in the solver)
             b.wz *= Math.exp(-h * 2);
             if (!b.onFloor) { const k = Math.exp(-h * 3); b.wx *= k; b.wy *= k; }  // resting on other toys
         }
@@ -1256,7 +1297,7 @@ function sleepCheck(b) {
     if (b.asleep) {
         b.ax_ = (b.ax_ || 0) * 0.95 + b.vx; b.ay_ = (b.ay_ || 0) * 0.95 + b.vy; b.az_ = (b.az_ || 0) * 0.95 + b.vz;
         b.wr_ = (b.wr_ || 0) * 0.95 + wr;
-        if (Math.hypot(b.ax_, b.ay_, b.az_) > 6 || sp > 40 || b.wr_ > 12) {
+        if (Math.hypot(b.ax_, b.ay_, b.az_) > 6 || sp > 40 || b.wr_ > 40) {
             b.asleep = false; b.slow = 0;
             if (sp <= 40) { b.vx = b.ax_ * 0.05; b.vy = b.ay_ * 0.05; b.vz = b.az_ * 0.05; }
             return;
@@ -1264,7 +1305,7 @@ function sleepCheck(b) {
         b.vx = b.vy = b.vz = 0; b.wx = b.wy = b.wz = 0;
         return;
     }
-    if (sp < 6 && wr < 6) {
+    if (sp < 6 && wr < 16) {   // hardly moving: turning in place this slowly is solver jitter, not real motion
         if (++b.slow > 30) { b.asleep = true; b.ax_ = b.ay_ = b.az_ = b.wr_ = 0; b.vx = b.vy = b.vz = 0; b.wx = b.wy = b.wz = 0; }
     } else b.slow = 0;
 }
@@ -1933,6 +1974,8 @@ requestAnimationFrame(frame);
 const menu = document.getElementById('menu');
 const sliders = {
     size: v => `${v}%`, gravity: v => `${v}%`, shake: v => `${v}%`, depth: v => `${(v / 100).toFixed(1)}×`, hole: v => v === 0 ? 'Off' : `${v}%`,
+    feltGrip: v => v < 20 ? `${v} · slick` : v > 70 ? `${v} · sticky` : `${v}`,
+    toyGrip: v => v === 0 ? 'Off' : `${v}`,
 };
 function refreshMenu() {
     for (const k in sliders) {

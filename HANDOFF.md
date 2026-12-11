@@ -2,7 +2,7 @@
 
 A single-file web toy (`index.html`) for a 1-year-old: a phone-sized "box" of marbles and coins on green felt that reacts to tilting and shaking the phone. Goal: calm, tactile, short sessions — not a screen-time hook.
 
-Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v22**.
+Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v23**.
 
 ## Hosting
 
@@ -26,7 +26,7 @@ Everything lives in **one self-contained `index.html`** (no build, no libraries)
 **Physics** (`step()`, 240 Hz substeps)
 - Coordinates: x right, y down, **z into the screen**; felt at `z = D`, screen glass at `z = 0`. `D` = box depth.
 - Two modes (menu): **Realistic 3D** (default) — full 3D, toys stack/overlap, marbles roll with real friction, coins are free rigid discs that can tilt/roll/flip; **Planar** — every toy pinned to the felt, rotation only about the screen normal, 2D circle contacts.
-- Sequential-impulse solver with speculative contacts (`MARGIN`), Coulomb friction, restitution, then positional projection that never adds energy, plus a **sleep** system (jiggling toys freeze, wake when pushes stop cancelling).
+- Sequential-impulse solver (`SOLVER_ITERS` 10) with speculative contacts (`MARGIN`), Coulomb friction, **rolling + twisting friction** at marble contacts (`rollFriction`, solved with sliding friction: Felt grip on the felt, Marble grip against toys/walls/glass; not for held toys), restitution, then positional projection that never adds energy, plus a **sleep** system (jiggling toys freeze, wake when pushes stop cancelling; a toy barely moving but turning in place < 16 px/s also sleeps, since that's solver jitter).
 - Coins: rim sample points (12 per rim) + a **separating-axis test** (`coinSAT`) per coin pair. Face-to-face stacks push through the face (`faceOnly`). The SAT push acts through centers for parallel coins / during impacts, and at the real touching point (`discSupportPoint`) when coins rest tilted against each other — this is what makes tilted coins fall flat.
 - **Hole** in the felt (draggable, position saved; default near the top, size = % of coin width, default 88%): rim-edge contacts, tube walls, toys fully below the felt are removed (`fallen`), with a sinking fade. A coin larger than the hole physically cannot pass — that's expected.
 - Long-press on empty felt → a fallen toy pops back there (fill ring, repeats every 0.45 s).
@@ -36,18 +36,18 @@ Everything lives in **one self-contained `index.html`** (no build, no libraries)
 **Interaction**
 - Tap empty felt → firework. Drag toys (multi-touch).
 - **Coins are grabbed at the touched point**, lifted near the glass, and hang by a damped spring: 3 zones — within 25% of radius → flat, beyond 75% → vertical, in between → proportional angle. Grip stops spin about the coin's own axis.
-- **Marbles**: grabbed near the middle → lifted and carried; grabbed > 45% of radius while on the felt → rolled along the felt (can roll into the hole).
+- **Marbles**: grabbed near the middle → lifted and carried; grabbed > 45% of radius while on the felt → rolled along the felt, kept down on it and pushing others aside (drops in if rolled over the hole).
 - Dragged toys push others with finite extra mass (no explosions).
 
 **Sound** (Web Audio, all soft/low-passed): marble/coin/cushion knocks, felt drop thud, glass tap, rolling rumble + coin slide hush (continuous, speed-driven), falling whistle + distant bump, pop-back bloop, fireworks. Voice limiter. Light haptics.
 
-**Menu (⚙, saved in localStorage `toddlerPlayground.v10`)**: Mode, Size (100% = 2× the original), Gravity (default 25%), Shake strength (220%), Box depth (2.2 marble widths), Hole size, Rendering readout, Full screen toggle.
+**Menu (⚙, saved in localStorage `toddlerPlayground.v10`)**: Mode, Size (100% = 2× the original), Gravity (default 25%), Shake strength (220%), Box depth (2.2 marble widths), Hole size, Felt grip (40), Marble grip (150), Rendering readout, Full screen toggle.
 
 **Viewport**: canvases sized to `visualViewport` in px (not `100vh`, which hid the bottom under Chrome's toolbar).
 
 ## Tuning constants (top of script, `CFG`, `MU`, `BOUNCE`)
 
-`SHAKE_DEADZONE`, `SHAKE_REF` (0.5), `GRAVITY_FOLLOW`, `MAX_SPEED`, `ROLL_RESIST` (0.04, soft toy felt), `ROLL_STICK` (0.05 g ≈ 3°), `COIN_STATIC/KINETIC` (planar), `DRAG_STIFFNESS`, `ROLL_GRAB` (0.45), `HELD_MASS_FACTOR`, `COIN_FLAT_ZONE` (0.25), `COIN_EDGE_ZONE` (0.75), `HANG_STIFF` (150), `HANG_DAMP` (17), friction pairs `MU` (incl. `lip` for the hole edge), restitution `BOUNCE`.
+`SHAKE_DEADZONE`, `SHAKE_REF` (0.5), `GRAVITY_FOLLOW`, `MAX_SPEED`, felt/marble rolling friction are menu settings `S.feltGrip` (40 → 0.04; start-rolling threshold = 1.25×) and `S.toyGrip` (150 → 0.15), `COIN_STATIC/KINETIC` (planar), `DRAG_STIFFNESS`, `ROLL_GRAB` (0.45), `HELD_MASS_FACTOR`, `COIN_FLAT_ZONE` (0.25), `COIN_EDGE_ZONE` (0.75), `HANG_STIFF` (150), `HANG_DAMP` (17), friction pairs `MU` (incl. `lip` for the hole edge), restitution `BOUNCE`.
 
 ## How it was tested
 
