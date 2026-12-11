@@ -114,10 +114,12 @@ const CFG = {
     COIN_STATIC: 0.30,      // planar mode: tilt (g) needed to start a coin sliding
     COIN_KINETIC: 0.22,     // planar mode: coin sliding friction
     DRAG_STIFFNESS: 28,
+    ROLL_GRAB: 0.45,        // grab a marble further than this from its middle (share of radius) to roll it instead of lifting
     DRAG_MAX_SPEED: 2600,
     HELD_MASS_FACTOR: 5,    // a dragged toy pushes like it's 5x heavier (never infinitely)
     SOLVER_ITERS: 6,
-    COIN_LEVEL: 1.6,        // how firmly a held coin levels itself (lower = hangs, swings and flips more easily)
+    HANG_STIFF: 150,        // how firmly a held coin returns to its hanging angle
+    HANG_DAMP: 17,          // how quickly its swinging dies down (higher = less wobble)
 };
 // friction / bounce per surface pair
 const MU = { marbleFelt: 0.3, coinFelt: 0.27, glass: 0.05, wall: 0.25, mm: 0.3, mc: 0.25, cc: 0.35, lip: 0.1 };
@@ -1055,23 +1057,44 @@ function step(h) {
         if (b.held && b.kind === 'coin') {
             const m = mat(b.q), r = mv(m, b.held.local);
             const px = b.x + r[0], py = b.y + r[1], pz = b.z + r[2];
-            // Realistic: the grabbed spot goes up to the glass, and the coin gently levels itself so it
-            // comes down flat when let go (which is what makes stacking work); a hard swing still tips or flips it.
-            const tz = planar ? pz : b.t + 16;   // a little below the glass, so the levelled coin doesn't scrape it
+            // Realistic: the grabbed spot goes up near the glass and the coin hangs from it. How far it hangs
+            // depends on where it was grabbed: center = flat, halfway = 45°, edge = vertical. A damped
+            // spring holds that angle, so it swings when you move it and settles quickly.
+            let tz = pz;
             if (!planar) {
-                const up = b.ax[2] >= 0 ? 1 : -1;               // keep whichever face is showing
-                const ex = b.ax[1] * up, ey = -b.ax[0] * up;    // turn that brings the coin back flat
-                // scaled with gravity, so a coin held by its edge tilts about the same at any gravity setting
-                const lv = CFG.COIN_LEVEL * 4 * Math.max(0.2, Math.hypot(ax, ay, az)) / b.r;
-                b.wx += ex * lv * h; b.wy += ey * lv * h;
+                const L = b.held.local, d = Math.hypot(L[0], L[1]), f = Math.min(1, d / (0.9 * b.r));
+                const th = f * Math.PI / 2 * 0.97;   // just short of vertical, so it always hangs toward the same side
+                // hold the spot low enough that the part of the coin beyond the finger, which tilts up,
+                // stays clear of the glass (otherwise the glass would stop the tilt)
+                tz = b.t + 8 + (b.r - d) * Math.sin(th);
+                const g = mv(m, [L[0], L[1], 0]), gl = Math.hypot(g[0], g[1]);
+                const hx = gl > 1e-6 ? g[0] / gl : 1, hy = gl > 1e-6 ? g[1] / gl : 0;
+                // tilt toward the grabbed side, so that side is the one held up
+                let tx = Math.sin(th) * hx, ty = Math.sin(th) * hy, tzn = Math.cos(th);
+                if (b.ax[0] * tx + b.ax[1] * ty + b.ax[2] * tzn < 0) { tx = -tx; ty = -ty; tzn = -tzn; }   // keep the face that's showing
+                const ex = b.ax[1] * tzn - b.ax[2] * ty, ey = b.ax[2] * tx - b.ax[0] * tzn, ez = b.ax[0] * ty - b.ax[1] * tx;
+                // spin around its own axis: the finger's grip stops it (otherwise it wobbles like a spinning top)
+                const wp = b.wx * b.ax[0] + b.wy * b.ax[1] + b.wz * b.ax[2];
+                const qx = b.wx - wp * b.ax[0], qy = b.wy - wp * b.ax[1], qz = b.wz - wp * b.ax[2];
+                const sp = wp * Math.exp(-h * 15);
+                b.wx = qx + sp * b.ax[0] + (CFG.HANG_STIFF * ex - CFG.HANG_DAMP * qx) * h;
+                b.wy = qy + sp * b.ax[1] + (CFG.HANG_STIFF * ey - CFG.HANG_DAMP * qy) * h;
+                b.wz = qz + sp * b.ax[2] + (CFG.HANG_STIFF * ez - CFG.HANG_DAMP * qz) * h;
             }
             let vx = (b.held.x - px) * CFG.DRAG_STIFFNESS, vy = (b.held.y - py) * CFG.DRAG_STIFFNESS, vz = (tz - pz) * CFG.DRAG_STIFFNESS * 0.6;
             const sp = Math.hypot(vx, vy, vz);
             if (sp > CFG.DRAG_MAX_SPEED) { const k = CFG.DRAG_MAX_SPEED / sp; vx *= k; vy *= k; vz *= k; }
             joints.push({ b, r, v: [vx, vy, planar ? 0 : vz], J: [0, 0, 0], max: b.m * 10 * PX_PER_G * h });
-            const k = Math.exp(-h * 4);   // calm the swinging
-            b.wx *= k; b.wy *= k; b.wz *= k;
-            b.vx += ax * h; b.vy += ay * h; if (!planar) b.vz += az * h;
+            if (planar) { b.vx += ax * h; b.vy += ay * h; b.wz *= Math.exp(-h * 4); }   // (realistic: the hand carries its weight)
+            continue;
+        }
+        if (b.held && b.held.roll) {
+            // rolled along the felt under the finger: follows it, turns like a rolling ball, can roll into the hole
+            let dvx = (b.held.x + b.held.ox - b.x) * CFG.DRAG_STIFFNESS, dvy = (b.held.y + b.held.oy - b.y) * CFG.DRAG_STIFFNESS;
+            const s = Math.hypot(dvx, dvy);
+            if (s > CFG.DRAG_MAX_SPEED) { dvx *= CFG.DRAG_MAX_SPEED / s; dvy *= CFG.DRAG_MAX_SPEED / s; }
+            b.vx = dvx; b.vy = dvy; b.vz += az * h;
+            b.wx = b.vy / b.r; b.wy = -b.vx / b.r; b.wz *= Math.exp(-h * 4);
             continue;
         }
         if (b.held) {
@@ -1140,6 +1163,7 @@ function step(h) {
     }
 
     project(3);
+    for (const b of bodies) if (b.held && b.held.roll && b.z > restZ(b) + b.r * 0.4) letGo(b);
     if (hole.r > 0) for (const b of bodies.slice()) if (!b.held && hasFallen(b)) dropIntoHole(b);
 
     for (const b of bodies) {
@@ -1151,6 +1175,11 @@ function step(h) {
         }
         sleepCheck(b);
     }
+}
+
+function letGo(b) {
+    b.held = null; setInertia(b);
+    for (const st of pointers.values()) if (st.body === b) { st.body = null; st.moved = true; }
 }
 
 function hasFallen(b) {
@@ -1661,6 +1690,11 @@ fxC.addEventListener('pointerdown', (e) => {
             hit.held.x = x; hit.held.y = y;
             hit.asleep = false;
         }
+        // a marble on the felt grabbed away from its middle gets rolled, not picked up
+        if (hit.kind === 'marble' && !planar && hit.onFloor && hit.z > restZ(hit) - 3 &&
+            Math.hypot(x - hit.x, y - hit.y) > hit.r * CFG.ROLL_GRAB) {
+            hit.held.roll = true; hit.held.ox = hit.x - x; hit.held.oy = hit.y - y;
+        }
         setInertia(hit);
         grabSound(hit);
     }
@@ -1704,13 +1738,15 @@ function endPointer(e) {
     pointers.delete(e.pointerId);
     if (st.hole) { S.holeX = hole.x / W; S.holeY = hole.y / H; saveSettings(); return; }
     const b = st.body;
-    if (b) {
+    if (b && b.held) {
+        const rolled = b.held.roll;
         b.held = null;
         setInertia(b);
         if (b.kind !== 'coin' && st.moved && performance.now() - st.lt < 80) {   // coins already carry the swing
             const s = Math.hypot(st.vx, st.vy), max = CFG.MAX_SPEED * 0.9;
             const k = s > max ? max / s : 1;
             b.vx = st.vx * k; b.vy = st.vy * k;
+            if (rolled) { b.wx = b.vy / b.r; b.wy = -b.vx / b.r; }   // keeps rolling the way it was going
         }
     } else if (!st.moved && st.pops === 0) {
         spawnFirework(e.clientX, e.clientY);
