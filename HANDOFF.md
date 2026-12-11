@@ -2,7 +2,7 @@
 
 A single-file web toy (`index.html`) for a 1-year-old: a phone-sized "box" of marbles and coins on green felt that reacts to tilting and shaking the phone. Goal: calm, tactile, short sessions — not a screen-time hook.
 
-Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v21**.
+Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v22**.
 
 ## Hosting
 
@@ -21,6 +21,7 @@ Everything lives in **one self-contained `index.html`** (no build, no libraries)
 - **Per-pixel depth** (`EXT_frag_depth`): every toy pixel writes its real distance into the box, so overlaps are always right whatever the draw order (fixes coins flipping in front of / behind each other). Toys are still drawn far-to-near by center depth with a little hysteresis, only so soft edges blend nicely. Falls back to plain sorting if the extension is missing.
 - **Adaptive resolution**: WebGL canvas pixel density follows frame drops (learns refresh rate, steps 0.85× down / 1.07× up, remembers failed ceiling). Readout in menu.
 - Toys: 8 marbles (2 cat's eye, 1 clear swirl, 2 aventurine, 1 veined swirl, 1 pearl, 1 larger "shooter") + 3 coins (gold, silver, copper).
+- Aventurine has two flavours via `style`: 0 = **sparkly** blue (two layers of randomly angled mirror flakes, crisp flashes + slow twinkle from `uTime`), 1 = **rough** green (grainy mottled interior with dark veins, grain-tilted diffuse shading, dull mica).
 
 **Physics** (`step()`, 240 Hz substeps)
 - Coordinates: x right, y down, **z into the screen**; felt at `z = D`, screen glass at `z = 0`. `D` = box depth.
@@ -29,7 +30,7 @@ Everything lives in **one self-contained `index.html`** (no build, no libraries)
 - Coins: rim sample points (12 per rim) + a **separating-axis test** (`coinSAT`) per coin pair. Face-to-face stacks push through the face (`faceOnly`). The SAT push acts through centers for parallel coins / during impacts, and at the real touching point (`discSupportPoint`) when coins rest tilted against each other — this is what makes tilted coins fall flat.
 - **Hole** in the felt (draggable, position saved; default near the top, size = % of coin width, default 88%): rim-edge contacts, tube walls, toys fully below the felt are removed (`fallen`), with a sinking fade. A coin larger than the hole physically cannot pass — that's expected.
 - Long-press on empty felt → a fallen toy pops back there (fill ring, repeats every 0.45 s).
-- Sensors: `devicemotion` split into slow tilt (low-pass) + fast shake (high-pass, boosted, dead-zone). Axis sign auto-detected (iOS reports inverted values vs Android). iOS needs `DeviceMotionEvent.requestPermission()` from a tap — single request, status shown in the HUD; iPad was still refusing (Safari caches denials; untested since).
+- Sensors: `devicemotion` split into slow tilt (low-pass) + fast shake (high-pass, boosted, dead-zone). **Shake force is independent of the Gravity setting** (`SHAKE_REF` × Shake slider), and any real shake wakes sleeping toys (a back-and-forth push never woke them before). Axis sign auto-detected (iOS reports inverted values vs Android). iOS needs `DeviceMotionEvent.requestPermission()` from a tap — single request, status shown in the HUD; iPad was still refusing (Safari caches denials; untested since).
 - Fallback: drag the felt to tilt when sensors are unavailable.
 
 **Interaction**
@@ -46,7 +47,7 @@ Everything lives in **one self-contained `index.html`** (no build, no libraries)
 
 ## Tuning constants (top of script, `CFG`, `MU`, `BOUNCE`)
 
-`SHAKE_DEADZONE`, `GRAVITY_FOLLOW`, `MAX_SPEED`, `ROLL_RESIST`, `ROLL_STICK`, `COIN_STATIC/KINETIC` (planar), `DRAG_STIFFNESS`, `ROLL_GRAB` (0.45), `HELD_MASS_FACTOR`, `COIN_FLAT_ZONE` (0.25), `COIN_EDGE_ZONE` (0.75), `HANG_STIFF` (150), `HANG_DAMP` (17), friction pairs `MU` (incl. `lip` for the hole edge), restitution `BOUNCE`.
+`SHAKE_DEADZONE`, `SHAKE_REF` (0.5), `GRAVITY_FOLLOW`, `MAX_SPEED`, `ROLL_RESIST` (0.04, soft toy felt), `ROLL_STICK` (0.05 g ≈ 3°), `COIN_STATIC/KINETIC` (planar), `DRAG_STIFFNESS`, `ROLL_GRAB` (0.45), `HELD_MASS_FACTOR`, `COIN_FLAT_ZONE` (0.25), `COIN_EDGE_ZONE` (0.75), `HANG_STIFF` (150), `HANG_DAMP` (17), friction pairs `MU` (incl. `lip` for the hole edge), restitution `BOUNCE`.
 
 ## How it was tested
 
