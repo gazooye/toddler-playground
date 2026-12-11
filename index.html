@@ -1758,7 +1758,14 @@ function enterFullscreen() {
     const el = document.documentElement;
     const req = el.requestFullscreen || el.webkitRequestFullscreen;
     if (!req) { hud.innerText = 'Full screen isn’t available here: try “Add to Home screen”'; return Promise.resolve(); }
-    return Promise.resolve(req.call(el)).catch(() => {});
+    return Promise.resolve(req.call(el)).catch(() => {}).then(lockOrientation);
+}
+// Android/Chrome only allows locking the rotation while the page is full screen (or installed).
+// Lock to whatever way the phone is held right now, so tilting it to play never flips the screen.
+function lockOrientation() {
+    const o = screen.orientation;
+    if (!o || !o.lock || !fsElement()) return;
+    o.lock(o.type || 'portrait-primary').catch(() => {});
 }
 function exitFullscreen() {
     const ex = document.exitFullscreen || document.webkitExitFullscreen;
@@ -1774,7 +1781,6 @@ fsBtn.addEventListener('click', async () => {
     requestSensorPermissions();
     if (!fsElement()) {
         await enterFullscreen();
-        try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock(screen.orientation.type || 'portrait-primary'); } catch (e) {}
     }
     if ('wakeLock' in navigator) await navigator.wakeLock.request('screen').catch(() => {});
 });
