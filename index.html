@@ -11,7 +11,8 @@
         background: #123b28; touch-action: none; overscroll-behavior: none;
         font-family: system-ui, sans-serif;
     }
-    canvas { position: absolute; left: 0; top: 0; width: 100vw; height: 100vh; display: block; }
+    /* sized from JS to the visible area: on Chrome 100vh also counts the space under the address bar */
+    canvas { position: fixed; left: 0; top: 0; display: block; }
     #fx { z-index: 3; }
     #ui-overlay {
         position: absolute; top: 22px; left: 22px; right: 22px; z-index: 10;
@@ -32,10 +33,11 @@
         cursor: pointer; pointer-events: auto; min-width: 44px; min-height: 44px;
     }
     #menu {
-        position: absolute; z-index: 20; top: 80px; right: 22px; width: min(340px, calc(100vw - 44px));
+        position: fixed; z-index: 20; top: 80px; right: 22px; width: min(340px, calc(100vw - 44px));
         background: rgba(12, 30, 22, 0.92); color: #e8f3ee; border: 1px solid rgba(255,255,255,0.18);
         border-radius: 18px; padding: 16px; display: grid; gap: 14px;
         box-shadow: 0 12px 40px rgba(0,0,0,0.45);
+        max-height: calc(100% - 100px); overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain;
     }
     #menu[hidden] { display: none; }
     #menu .row { display: grid; gap: 6px; font-size: 15px; }
@@ -81,6 +83,7 @@
     <label class="row"><span>Box depth <b id="v-depth"></b></span><input id="s-depth" type="range" min="110" max="400" step="10"></label>
     <label class="row"><span>Hole size <b id="v-hole"></b></span><input id="s-hole" type="range" min="0" max="120" step="4"></label>
     <div class="note">Box depth is in marble widths and only matters in Realistic 3D. Hole size is a share of a coin's width. Hold a finger on the empty felt to bring back toys that fell in.</div>
+    <button id="fs-toggle" class="btn">Full screen</button>
     <button id="menu-close" class="btn">Done</button>
 </div>
 
@@ -89,7 +92,7 @@
 // =====================================================================
 //  SETTINGS (menu) + TUNING
 // =====================================================================
-const DEFAULTS = { mode: 'real', size: 100, gravity: 25, shake: 220, depth: 220, hole: 88 };
+const DEFAULTS = { mode: 'real', size: 100, gravity: 25, shake: 220, depth: 220, hole: 88, holeX: 0.5, holeY: 0.2 };
 let S = { ...DEFAULTS };
 try {
     const saved = localStorage.getItem('toddlerPlayground.v10');
@@ -179,29 +182,44 @@ function buildTable() {
     rail([W, 0, W - RAIL, RAIL, W - RAIL, H - RAIL, W, H], W, 0, W - RAIL, 0);
     t.strokeStyle = 'rgba(255,255,255,0.10)'; t.lineWidth = 1;
     t.strokeRect(RAIL + 0.5, RAIL + 0.5, W - 2 * RAIL - 1, H - 2 * RAIL - 1);
-    hole.x = W / 2; hole.y = H / 2;
+
+}
+
+// The hole sits where the settings say (fractions of the screen); it starts near the top.
+function placeHole() {
+    const m = RAIL + hole.r + 4;
+    hole.x = Math.max(m, Math.min(W - m, W * S.holeX));
+    hole.y = Math.max(m, Math.min(H - m, H * S.holeY));
+}
+
+function drawHole(ctx) {
     if (hole.r > 0) {
         const { x, y, r } = hole;
         // soft dent in the felt around the hole
-        const dent = t.createRadialGradient(x, y, r * 0.9, x, y, r * 1.35);
+        const dent = ctx.createRadialGradient(x, y, r * 0.9, x, y, r * 1.35);
         dent.addColorStop(0, 'rgba(0,0,0,0.35)'); dent.addColorStop(1, 'rgba(0,0,0,0)');
-        t.fillStyle = dent; t.beginPath(); t.arc(x, y, r * 1.35, 0, Math.PI * 2); t.fill();
+        ctx.fillStyle = dent; ctx.beginPath(); ctx.arc(x, y, r * 1.35, 0, Math.PI * 2); ctx.fill();
         // the hole itself: dark, deeper toward the middle
-        const g = t.createRadialGradient(x - r * 0.15, y - r * 0.2, 0, x, y, r);
+        const g = ctx.createRadialGradient(x - r * 0.15, y - r * 0.2, 0, x, y, r);
         g.addColorStop(0, '#020504'); g.addColorStop(0.7, '#06120c'); g.addColorStop(1, '#0f2a1d');
-        t.fillStyle = g; t.beginPath(); t.arc(x, y, r, 0, Math.PI * 2); t.fill();
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
         // felt lip catching the light
-        t.strokeStyle = 'rgba(120, 200, 150, 0.35)'; t.lineWidth = 1.5;
-        t.beginPath(); t.arc(x, y, r - 0.5, Math.PI * 1.05, Math.PI * 1.95); t.stroke();
-        t.strokeStyle = 'rgba(0, 0, 0, 0.5)'; t.lineWidth = 2;
-        t.beginPath(); t.arc(x, y, r - 1, Math.PI * 0.1, Math.PI * 0.9); t.stroke();
+        ctx.strokeStyle = 'rgba(120, 200, 150, 0.35)'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(x, y, r - 0.5, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(x, y, r - 1, Math.PI * 0.1, Math.PI * 0.9); ctx.stroke();
     }
 }
 
 function resize() {
-    W = innerWidth; H = innerHeight;
+    const vv = window.visualViewport;
+    W = Math.round(vv ? vv.width : innerWidth); H = Math.round(vv ? vv.height : innerHeight);
     DPR = Math.min(2, window.devicePixelRatio || 1);
-    for (const c of [bgC, glC, fxC]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
+    for (const c of [bgC, glC, fxC]) {
+        c.width = Math.round(W * DPR); c.height = Math.round(H * DPR);
+        c.style.width = W + 'px'; c.style.height = H + 'px';
+    }
+    placeHole();
     bg.setTransform(DPR, 0, 0, DPR, 0, 0);
     fx.setTransform(DPR, 0, 0, DPR, 0, 0);
     buildTable();
@@ -479,7 +497,7 @@ function showMotionState() {
         waiting: 'Starting sensors…',
         ask: 'Tilt is off',
         asking: 'Asking for motion access…',
-        denied: IS_IOS ? 'Motion was refused. Close this page, reopen it, and tap Allow.'
+        denied: IS_IOS ? 'Motion refused: Safari remembers this. Settings › Apps › Safari › Advanced › Website Data: delete this site, reopen, tap Allow.'
                        : 'Motion is blocked for this site in the browser settings.',
         none: !window.isSecureContext ? 'Tilt needs an https:// page. Drag the felt to tilt.'
                                       : 'No motion sensor found. Drag the felt to tilt.',
@@ -503,13 +521,13 @@ function startSensors() {
 
 // iOS only shows its permission prompt when this runs straight from a tap (click / touchend).
 function requestSensorPermissions() {
-    ensureAudio();
-    if (!NEEDS_PERMISSION || sensorsActive || motionState === 'asking') { startSensors(); return Promise.resolve(); }
+    if (!NEEDS_PERMISSION || sensorsActive || motionState === 'asking') { ensureAudio(); startSensors(); return Promise.resolve(); }
+    // The very first thing in the tap handler, one request only (it covers orientation too):
+    // Safari is picky about anything running before it.
+    const ask = DeviceMotionEvent.requestPermission();
     motionState = 'asking'; showMotionState();
-    const asks = [DeviceMotionEvent.requestPermission()];
-    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function')
-        asks.push(DeviceOrientationEvent.requestPermission().catch(() => 'denied'));
-    return Promise.all(asks).then(([r]) => {
+    ensureAudio();
+    return ask.then((r) => {
         motionState = r === 'granted' ? 'on' : 'denied';
         if (r === 'granted') { hud.innerText = 'Tilt is on'; motionBtn.hidden = true; startSensors(); }
         else showMotionState();
@@ -607,8 +625,8 @@ function flattenCoin(b) {
 
 function applySize() {
     const R = BASE_R * S.size / 100;
-    hole.x = W / 2; hole.y = H / 2;
     hole.r = S.hole > 0 ? R * 1.4 * S.hole / 100 : 0;   // relative to a coin's radius
+    placeHole();
     for (const b of [...bodies, ...fallen]) {
         b.r = R * b.rel;
         b.t = b.kind === 'coin' ? b.r * 0.1 : 0;
@@ -1572,7 +1590,10 @@ fxC.addEventListener('pointerdown', (e) => {
         setInertia(hit);
         grabSound(hit);
     }
-    pointers.set(e.pointerId, { body: hit, sx: x, sy: y, lx: x, ly: y, lt: performance.now(), down: performance.now(), vx: 0, vy: 0, moved: false, pops: 0 });
+    // no toy under the finger but the hole is: move the hole
+    const onHole = !hit && hole.r > 0 && Math.hypot(x - hole.x, y - hole.y) < hole.r + 12;
+    pointers.set(e.pointerId, { body: hit, hole: onHole ? { dx: hole.x - x, dy: hole.y - y } : null,
+        sx: x, sy: y, lx: x, ly: y, lt: performance.now(), down: performance.now(), vx: 0, vy: 0, moved: false, pops: 0 });
     try { fxC.setPointerCapture(e.pointerId); } catch (err) {}
 });
 
@@ -1584,7 +1605,12 @@ fxC.addEventListener('pointermove', (e) => {
     if (!st.moved && Math.hypot(x - st.sx, y - st.sy) > DRAG_THRESHOLD) st.moved = true;
     st.vx = st.vx * 0.5 + ((x - st.lx) / dt) * 0.5;
     st.vy = st.vy * 0.5 + ((y - st.ly) / dt) * 0.5;
-    if (st.body) {
+    if (st.hole) {
+        const m = RAIL + hole.r + 4;
+        hole.x = Math.max(m, Math.min(W - m, x + st.hole.dx));
+        hole.y = Math.max(m, Math.min(H - m, y + st.hole.dy));
+        for (const b of bodies) b.asleep = false;   // anything now over the hole should notice
+    } else if (st.body) {
         const [tx, ty] = st.body.kind === 'coin'
             ? [Math.max(RAIL, Math.min(W - RAIL, x)), Math.max(RAIL, Math.min(H - RAIL, y))]
             : clampTarget(st.body, x, y);
@@ -1601,6 +1627,7 @@ function endPointer(e) {
     const st = pointers.get(e.pointerId);
     if (!st) return;
     pointers.delete(e.pointerId);
+    if (st.hole) { S.holeX = hole.x / W; S.holeY = hole.y / H; saveSettings(); return; }
     const b = st.body;
     if (b) {
         b.held = null;
@@ -1619,7 +1646,7 @@ function endPointer(e) {
 const POP_HOLD = 0.6, POP_REPEAT = 0.45;
 function drawHoldRings(now) {
     for (const st of pointers.values()) {
-        if (st.body || st.moved) continue;
+        if (st.body || st.hole || st.moved) continue;
         const held = (now - st.down) / 1000;
         const due = POP_HOLD + st.pops * POP_REPEAT;
         if (held >= due) { if (popBack(st.lx, st.ly)) st.pops++; else st.down = now; continue; }
@@ -1637,6 +1664,7 @@ fxC.addEventListener('pointercancel', endPointer);
 // =====================================================================
 resize();
 window.addEventListener('resize', resize);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
 applySize();
 buildTable();
 for (let i = 0; i < bodies.length; i++) {   // scatter: keep the most open spot found (never over the hole)
@@ -1686,6 +1714,7 @@ function frame(now) {
     bg.setTransform(1, 0, 0, 1, 0, 0);
     bg.drawImage(tableC, 0, 0);
     bg.setTransform(DPR, 0, 0, DPR, 0, 0);
+    drawHole(bg);
     fx.clearRect(0, 0, W, H);
     renderToys();
     drawHoldRings(now);
@@ -1712,7 +1741,7 @@ function refreshMenu() {
 for (const k in sliders) {
     document.getElementById('s-' + k).addEventListener('input', (e) => {
         S[k] = Number(e.target.value);
-        if (k === 'size' || k === 'depth' || k === 'hole') { applySize(); settle(30); buildTable(); }
+        if (k === 'size' || k === 'depth' || k === 'hole') { applySize(); settle(30); }
         refreshMenu(); saveSettings();
     });
 }
@@ -1723,11 +1752,28 @@ document.getElementById('menu-btn').addEventListener('click', () => { menu.hidde
 document.getElementById('menu-close').addEventListener('click', () => { menu.hidden = true; });
 refreshMenu();
 
+const fsToggle = document.getElementById('fs-toggle');
+const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+function enterFullscreen() {
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!req) { hud.innerText = 'Full screen isn’t available here: try “Add to Home screen”'; return Promise.resolve(); }
+    return Promise.resolve(req.call(el)).catch(() => {});
+}
+function exitFullscreen() {
+    const ex = document.exitFullscreen || document.webkitExitFullscreen;
+    return ex ? Promise.resolve(ex.call(document)).catch(() => {}) : Promise.resolve();
+}
+const syncFs = () => { fsToggle.innerText = fsElement() ? 'Leave full screen' : 'Full screen'; setTimeout(resize, 120); };
+document.addEventListener('fullscreenchange', syncFs);
+document.addEventListener('webkitfullscreenchange', syncFs);
+fsToggle.addEventListener('click', () => { if (fsElement()) exitFullscreen(); else enterFullscreen(); });
+
 const fsBtn = document.getElementById('fullscreen-btn');
 fsBtn.addEventListener('click', async () => {
     requestSensorPermissions();
-    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-        await document.documentElement.requestFullscreen().catch(() => {});
+    if (!fsElement()) {
+        await enterFullscreen();
         try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock(screen.orientation.type || 'portrait-primary'); } catch (e) {}
     }
     if ('wakeLock' in navigator) await navigator.wakeLock.request('screen').catch(() => {});
