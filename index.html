@@ -24,6 +24,8 @@
         max-width: 55vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
     }
     .btns { display: flex; gap: 8px; }
+    #motion-btn { white-space: nowrap; background: #ffd36b; color: #1b2a20; border-color: #ffd36b; }
+    [hidden] { display: none !important; }
     .btn {
         background: rgba(255, 255, 255, 0.18); color: white; border: 2px solid rgba(255, 255, 255, 0.3);
         padding: 10px 14px; font: 600 15px system-ui, sans-serif; border-radius: 24px;
@@ -59,6 +61,7 @@
 <div id="ui-overlay">
     <div id="hud" class="hud-box">Starting sensors…</div>
     <div class="btns">
+        <button id="motion-btn" class="btn" hidden>Turn on tilt</button>
         <button id="menu-btn" class="btn" aria-label="Settings">⚙</button>
         <button id="fullscreen-btn" class="btn">Play!</button>
     </div>
@@ -411,13 +414,25 @@ function toScreen(gx, gy) {
     return [gx, gy];
 }
 
+// iPhones/iPads report the accelerometer with the opposite sign to Android. Start from a
+// platform guess, then confirm from the data: a device lying or held screen-up feels
+// gravity "into" the screen, which Android reports as +z.
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+let axisSign = 0, zAvg = 0, zCount = 0;
+
 function handleDeviceMotion(e) {
     const acc = e.accelerationIncludingGravity;
     if (!acc || acc.x === null || acc.y === null) return;
     const G = 9.81;
-    sensorsActive = true; manualTiltMode = false;
-    const [sx, sy] = toScreen(-acc.x / G, acc.y / G);
-    const sz = (acc.z === null || acc.z === undefined ? G : acc.z) / G;
+    sensorsActive = true; manualTiltMode = false; motionState = 'on';
+    const rz = acc.z === null || acc.z === undefined ? 0 : acc.z;
+    if (!axisSign) {
+        zAvg = zAvg * 0.9 + rz * 0.1; zCount++;
+        if (zCount > 20 && Math.abs(zAvg) > 4.5) { axisSign = Math.sign(zAvg); baseInit = false; }
+    }
+    const sg = axisSign || (IS_IOS ? -1 : 1);
+    const [sx, sy] = toScreen(-sg * acc.x / G, sg * acc.y / G);
+    const sz = (acc.z === null || acc.z === undefined ? G : sg * acc.z) / G;
     if (!baseInit) { baseX = sx; baseY = sy; baseZ = sz; baseInit = true; }
     const F = CFG.GRAVITY_FOLLOW;
     baseX += (sx - baseX) * F; baseY += (sy - baseY) * F; baseZ += (sz - baseZ) * F;
@@ -442,7 +457,7 @@ function consumeShake() {
 function handleDeviceOrientation(e) {
     if (baseInit) return;
     if (e.beta === null || e.gamma === null) return;
-    sensorsActive = true;
+    sensorsActive = true; motionState = 'on'; motionBtn.hidden = true;
     const b = e.beta * Math.PI / 180, g = e.gamma * Math.PI / 180;
     const [sx, sy] = toScreen(Math.sin(g), Math.sin(b));
     gravX = gravX * 0.72 + sx * 0.28; gravY = gravY * 0.72 + sy * 0.28;
@@ -451,34 +466,61 @@ function handleDeviceOrientation(e) {
     if (t - lastHud > 300) { lastHud = t; hud.innerText = `Orient B${e.beta.toFixed(0)} G${e.gamma.toFixed(0)}`; }
 }
 
+// Motion state, shown in the status box so it never fails silently:
+// 'waiting' -> 'ask' (needs a tap) -> 'asking' -> 'on' | 'denied' | 'none' (no sensor / insecure page)
+const NEEDS_PERMISSION = typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function';
+let motionState = 'waiting';
+const motionBtn = document.getElementById('motion-btn');
+
+function showMotionState() {
+    if (motionState === 'on') { motionBtn.hidden = true; return; }
+    manualTiltMode = true;
+    const msg = {
+        waiting: 'Starting sensors…',
+        ask: 'Tilt is off',
+        asking: 'Asking for motion access…',
+        denied: IS_IOS ? 'Motion was refused. Close this page, reopen it, and tap Allow.'
+                       : 'Motion is blocked for this site in the browser settings.',
+        none: !window.isSecureContext ? 'Tilt needs an https:// page. Drag the felt to tilt.'
+                                      : 'No motion sensor found. Drag the felt to tilt.',
+    }[motionState];
+    hud.innerText = msg;
+    motionBtn.hidden = !(motionState === 'ask' || motionState === 'denied');
+    motionBtn.innerText = motionState === 'denied' ? 'Try again' : 'Turn on tilt';
+}
+
 function startSensors() {
     window.addEventListener('devicemotion', handleDeviceMotion);
     window.addEventListener('deviceorientation', handleDeviceOrientation);
     clearTimeout(startSensors.timer);
     startSensors.timer = setTimeout(() => {
-        if (!sensorsActive) {
-            const ios = typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function';
-            hud.innerText = ios ? 'Tap anywhere to allow motion' : 'Sensors blocked: drag background to tilt';
-            manualTiltMode = true;
-        }
+        if (sensorsActive) return;
+        if (motionState === 'waiting') motionState = NEEDS_PERMISSION ? 'ask' : 'none';
+        else if (motionState === 'on') motionState = 'none';   // allowed, but nothing arrives
+        showMotionState();
     }, 1500);
 }
 
-async function requestSensorPermissions() {
+// iOS only shows its permission prompt when this runs straight from a tap (click / touchend).
+function requestSensorPermissions() {
     ensureAudio();
-    try {
-        if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function')
-            await DeviceMotionEvent.requestPermission();
-        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function')
-            await DeviceOrientationEvent.requestPermission();
-    } catch (e) {}
-    startSensors();
+    if (!NEEDS_PERMISSION || sensorsActive || motionState === 'asking') { startSensors(); return Promise.resolve(); }
+    motionState = 'asking'; showMotionState();
+    const asks = [DeviceMotionEvent.requestPermission()];
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function')
+        asks.push(DeviceOrientationEvent.requestPermission().catch(() => 'denied'));
+    return Promise.all(asks).then(([r]) => {
+        motionState = r === 'granted' ? 'on' : 'denied';
+        if (r === 'granted') { hud.innerText = 'Tilt is on'; motionBtn.hidden = true; startSensors(); }
+        else showMotionState();
+    }).catch(() => { motionState = 'ask'; showMotionState(); });   // not counted as a tap: ask again next tap
 }
 
-// Sensors start on load (Android/Chrome needs no permission). iPhones only allow
-// motion after a tap, so the first touch anywhere asks for it.
+// Android/Chrome: sensors just start. iPhone/iPad: any tap (or the button) asks, until allowed.
 startSensors();
-window.addEventListener('pointerdown', () => { if (!sensorsActive) requestSensorPermissions(); }, { once: true, capture: true });
+for (const type of ['touchend', 'click'])
+    window.addEventListener(type, () => { if (NEEDS_PERMISSION && (motionState === 'ask' || motionState === 'waiting')) requestSensorPermissions(); }, { capture: true });
+motionBtn.addEventListener('click', () => { if (motionState === 'denied') { motionState = 'ask'; requestSensorPermissions(); } });
 
 // =====================================================================
 //  TOYS
@@ -664,11 +706,50 @@ function rimIntoCoin(C, owner, coin) {
     }
 }
 
+// half-size of a thin disc along a direction
+function discSupport(c, nx, ny, nz) {
+    const an = Math.min(1, Math.abs(c.ax[0] * nx + c.ax[1] * ny + c.ax[2] * nz));
+    return c.t * an + c.r * Math.sqrt(1 - an * an);
+}
+
+// Separating-axis test between two coins. Unlike the rim samples it can't miss a crossing,
+// a deep overlap or a fast coin about to pass through another, so coins can't get stuck inside each other.
+function coinSAT(a, b) {
+    const d = [b.x - a.x, b.y - a.y, b.z - a.z];
+    const axes = [a.ax, b.ax];
+    const cx = a.ax[1] * b.ax[2] - a.ax[2] * b.ax[1], cy = a.ax[2] * b.ax[0] - a.ax[0] * b.ax[2], cz = a.ax[0] * b.ax[1] - a.ax[1] * b.ax[0];
+    const cl = Math.hypot(cx, cy, cz);
+    if (cl > 0.05) axes.push([cx / cl, cy / cl, cz / cl]);
+    const dl = Math.hypot(d[0], d[1], d[2]);
+    if (dl > 1e-6) axes.push([d[0] / dl, d[1] / dl, d[2] / dl]);
+    for (const c of [a, b]) {   // center offset flattened into each coin's plane (side-by-side case)
+        const k = d[0] * c.ax[0] + d[1] * c.ax[1] + d[2] * c.ax[2];
+        const px = d[0] - k * c.ax[0], py = d[1] - k * c.ax[1], pz = d[2] - k * c.ax[2], pl = Math.hypot(px, py, pz);
+        if (pl > 1e-6) axes.push([px / pl, py / pl, pz / pl]);
+    }
+    let best = Infinity, bn = null;
+    for (const n of axes) {
+        const sep = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
+        const pen = discSupport(a, n[0], n[1], n[2]) + discSupport(b, n[0], n[1], n[2]) - Math.abs(sep);
+        if (pen < best) { best = pen; bn = sep >= 0 ? n : [-n[0], -n[1], -n[2]]; }
+    }
+    return { pen: best, n: bn };
+}
+
 function coinCoin(C, a, b) {
-    if (Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) > a.r + b.r + MARGIN) return;
+    // look a little further ahead for fast coins so they can't tunnel through a thin neighbour
+    const rel = Math.hypot(b.vx - a.vx, b.vy - a.vy, b.vz - a.vz);
+    const ahead = MARGIN > 0 ? MARGIN + rel * stepH * 1.5 : 0;
+    if (Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) > a.r + b.r + ahead) return;
+    const sat = coinSAT(a, b);
+    if (sat.pen <= -ahead) return;
     const start = C.length;
     rimIntoCoin(C, a, b); rimIntoCoin(C, b, a);
-    group(C, start);
+    const rims = C.length - start;
+    for (let i = start; i < C.length; i++) { C[i].w = 0.5 / rims; C[i].mute = i > start; }
+    // one extra push through the centers along the best separating direction (no twisting)
+    const c = addC(C, a, b, sat.n[0], sat.n[1], sat.n[2], [0, 0, 0], [0, 0, 0], sat.pen, MU.cc, BOUNCE.coin, 'pair');
+    c.w = rims ? 0.5 : 1; c.mute = rims > 0;
 }
 
 // walls, felt and glass for a coin: test its rim points against each plane
@@ -874,7 +955,9 @@ function settle(n) { for (const b of bodies) if (!(b.held && b.kind !== 'coin'))
 // =====================================================================
 //  STEP
 // =====================================================================
+let stepH = 1 / 240;
 function step(h) {
+    stepH = h;
     const g = PX_PER_G * S.gravity / 100;
     const boost = S.shake / 100;
     const ax = (gravX + shakeX * boost) * g;
@@ -1642,8 +1725,8 @@ refreshMenu();
 
 const fsBtn = document.getElementById('fullscreen-btn');
 fsBtn.addEventListener('click', async () => {
-    await requestSensorPermissions();
-    if (!document.fullscreenElement) {
+    requestSensorPermissions();
+    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
         await document.documentElement.requestFullscreen().catch(() => {});
         try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock(screen.orientation.type || 'portrait-primary'); } catch (e) {}
     }
@@ -1651,7 +1734,7 @@ fsBtn.addEventListener('click', async () => {
 });
 
 // testing hook
-window.__toy = { bodies, fallen, hole, S, setGrav: (x, y, z) => { gravX = x; gravY = y; gravZ = z; }, setMode, get D() { return D; } };
+window.__toy = { get grav() { return [gravX, gravY, gravZ]; }, get motion() { return motionState; }, bodies, fallen, hole, S, setGrav: (x, y, z) => { gravX = x; gravY = y; gravZ = z; }, setMode, get D() { return D; } };
 }
 </script>
 </body>
