@@ -117,10 +117,11 @@ const CFG = {
     DRAG_MAX_SPEED: 2600,
     HELD_MASS_FACTOR: 5,    // a dragged toy pushes like it's 5x heavier (never infinitely)
     SOLVER_ITERS: 6,
+    COIN_LEVEL: 1.6,        // how firmly a held coin levels itself (lower = hangs, swings and flips more easily)
 };
 // friction / bounce per surface pair
-const MU = { marbleFelt: 0.3, coinFelt: 0.27, glass: 0.05, wall: 0.25, mm: 0.3, mc: 0.25, cc: 0.2 };
-const BOUNCE = { felt: 0.3, glass: 0.45, wall: 0.5, marble: 0.85, coin: 0.5 };
+const MU = { marbleFelt: 0.3, coinFelt: 0.27, glass: 0.05, wall: 0.25, mm: 0.3, mc: 0.25, cc: 0.35, lip: 0.1 };
+const BOUNCE = { felt: 0.3, glass: 0.45, wall: 0.5, marble: 0.85, coin: 0.3 };
 const FELT = [0.13, 0.40, 0.27];
 
 // =====================================================================
@@ -763,13 +764,20 @@ function sphereCoin(C, s, c, sphereIsA) {
     else addC(C, c, s, n[0], n[1], n[2], rC, rS, f.pen, MU.mc, BOUNCE.coin, 'pair');
 }
 
-// rim points of `owner` poking into `coin`
-function rimIntoCoin(C, owner, coin) {
+// rim points of `owner` poking into `coin`. faceOnly: the coins meet face to face (stacking), so a
+// point just inside the other coin's edge must be pushed out through the face, not sideways:
+// coins are so thin that "nearest way out" would often be the edge, which shoved stacked coins away.
+function rimIntoCoin(C, owner, coin, faceOnly) {
     const m = mat(coin.q);
     for (const ro of rimPoints(owner)) {
         const p = [owner.x + ro[0] - coin.x, owner.y + ro[1] - coin.y, owner.z + ro[2] - coin.z];
         if (Math.abs(p[0]) > coin.r + MARGIN || Math.abs(p[1]) > coin.r + MARGIN || Math.abs(p[2]) > coin.r + MARGIN) continue;
-        const f = coinFeature(coin, mtv(m, p), 0);
+        const l = mtv(m, p);
+        let f;
+        if (faceOnly) {
+            if (Math.hypot(l[0], l[1]) > coin.r || Math.abs(l[2]) > coin.t + MARGIN) continue;
+            f = { n: [0, 0, l[2] >= 0 ? 1 : -1], pen: coin.t - Math.abs(l[2]) };
+        } else f = coinFeature(coin, l, 0);
         if (!f) continue;
         const n = mv(m, f.n);
         addC(C, coin, owner, n[0], n[1], n[2], p, ro, f.pen, MU.cc, BOUNCE.coin, 'pair');
@@ -814,7 +822,9 @@ function coinCoin(C, a, b) {
     const sat = coinSAT(a, b);
     if (sat.pen <= -ahead) return;
     const start = C.length;
-    rimIntoCoin(C, a, b); rimIntoCoin(C, b, a);
+    const n = sat.n;
+    rimIntoCoin(C, a, b, Math.abs(n[0] * b.ax[0] + n[1] * b.ax[1] + n[2] * b.ax[2]) > 0.7);
+    rimIntoCoin(C, b, a, Math.abs(n[0] * a.ax[0] + n[1] * a.ax[1] + n[2] * a.ax[2]) > 0.7);
     const rims = C.length - start;
     for (let i = start; i < C.length; i++) { C[i].w = 0.5 / rims; C[i].mute = i > start; }
     // one extra push through the centers along the best separating direction (no twisting)
@@ -852,7 +862,7 @@ function coinPlanes(C, b) {
         const f = coinFeature(b, mtv(m, e), 0);
         if (!f) continue;
         const n = mv(m, f.n);   // out of the coin, toward the edge point
-        addC(C, null, b, -n[0], -n[1], -n[2], null, e, f.pen, MU.coinFelt, BOUNCE.felt, 'floor');
+        addC(C, null, b, -n[0], -n[1], -n[2], null, e, f.pen, MU.lip, BOUNCE.felt, 'floor');
     }
     group(C, start);
     // rim points that went down into the hole's tube
@@ -885,7 +895,7 @@ function genContacts() {
                 const dist = Math.hypot(dx, dy, dz);
                 if (dist < r + MARGIN && dist > 1e-6) {
                     const nx = dx / dist, ny = dy / dist, nz = dz / dist;
-                    addC(C, null, b, nx, ny, nz, null, [-nx * r, -ny * r, -nz * r], r - dist, MU.marbleFelt, BOUNCE.felt, 'floor');
+                    addC(C, null, b, nx, ny, nz, null, [-nx * r, -ny * r, -nz * r], r - dist, MU.lip, BOUNCE.felt, 'floor');
                 }
                 if (b.z > D && rho + r > hole.r - MARGIN)   // inside the hole's tube
                     addC(C, null, b, -ux, -uy, 0, null, [ux * r, uy * r, 0], rho + r - hole.r, MU.wall, 0.2, 'none');
@@ -1042,12 +1052,21 @@ function step(h) {
         if (b.held && b.kind === 'coin') {
             const m = mat(b.q), r = mv(m, b.held.local);
             const px = b.x + r[0], py = b.y + r[1], pz = b.z + r[2];
-            const tz = planar ? pz : 8;   // realistic: lift the grabbed spot up to the glass, the coin hangs from it
+            // Realistic: the grabbed spot goes up to the glass, and the coin gently levels itself so it
+            // comes down flat when let go (which is what makes stacking work); a hard swing still tips or flips it.
+            const tz = planar ? pz : b.t + 16;   // a little below the glass, so the levelled coin doesn't scrape it
+            if (!planar) {
+                const up = b.ax[2] >= 0 ? 1 : -1;               // keep whichever face is showing
+                const ex = b.ax[1] * up, ey = -b.ax[0] * up;    // turn that brings the coin back flat
+                // scaled with gravity, so a coin held by its edge tilts about the same at any gravity setting
+                const lv = CFG.COIN_LEVEL * 4 * Math.max(0.2, Math.hypot(ax, ay, az)) / b.r;
+                b.wx += ex * lv * h; b.wy += ey * lv * h;
+            }
             let vx = (b.held.x - px) * CFG.DRAG_STIFFNESS, vy = (b.held.y - py) * CFG.DRAG_STIFFNESS, vz = (tz - pz) * CFG.DRAG_STIFFNESS * 0.6;
             const sp = Math.hypot(vx, vy, vz);
             if (sp > CFG.DRAG_MAX_SPEED) { const k = CFG.DRAG_MAX_SPEED / sp; vx *= k; vy *= k; vz *= k; }
             joints.push({ b, r, v: [vx, vy, planar ? 0 : vz], J: [0, 0, 0], max: b.m * 10 * PX_PER_G * h });
-            const k = Math.exp(-h * 1.5);   // calm the swinging a little
+            const k = Math.exp(-h * 4);   // calm the swinging
             b.wx *= k; b.wy *= k; b.wz *= k;
             b.vx += ax * h; b.vy += ay * h; if (!planar) b.vz += az * h;
             continue;
