@@ -1281,6 +1281,13 @@ void main(){
 
 const FS = `
 precision highp float;
+#ifdef USE_DEPTH
+uniform float uZRange;
+#define SET_DEPTH(zw) gl_FragDepthEXT = clamp(((zw) + 300.0) / uZRange, 0.0, 1.0)
+#else
+#define SET_DEPTH(zw)
+#endif
+float gZ;   // distance into the box of the coin point being shaded
 varying vec2 vUV;
 varying vec2 vWorld;
 uniform float uMode, uPx, uSeed, uShadow;
@@ -1458,6 +1465,7 @@ vec4 shadeCoin(vec2 uv){
     }
     vec3 nw = normalize(n * uRot);                       // object -> world
     vec3 Pw = uSelfPos.xyz + (hp * uRot) * uSelfPos.w;
+    gZ = Pw.z;
     float vis = shadowVis(Pw + nw * 0.5);
     vec3 refl = reflect(D0, nw);
     // brushed metal: broad soft sheen + a tight glint, so a flat face under the light isn't blown out
@@ -1493,6 +1501,7 @@ void main(){
         }
         float a = clamp((1.0 - v) * 0.55 + min(ao, 1.5) * 0.22, 0.0, 0.8);
         gl_FragColor = vec4(0.0, 0.0, 0.0, a);
+        SET_DEPTH(1e6);
         return;
     }
     if (r2 > 1.0) discard;
@@ -1503,6 +1512,7 @@ void main(){
         vec4 cc = shadeCoin(uv);
         if (cc.a <= 0.0) discard;
         gl_FragColor = vec4(cc.rgb * (1.0 - 0.85 * uSink) * cc.a, cc.a);
+        SET_DEPTH(gZ);
         return;
     } else {
         float z = sqrt(max(0.0, 1.0 - r2));
@@ -1543,10 +1553,11 @@ void main(){
         col = col * (1.0 - F) + env(refl, vis) * F + vec3(spec);
     }
     gl_FragColor = vec4(col * (1.0 - 0.85 * uSink) * edge, edge);
+    SET_DEPTH(uSelfPos.z - sqrt(max(0.0, 1.0 - r2)) * uSelfPos.w);   // front of the sphere at this pixel
 }`;
 
 const gl = glC.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: false });
-let glOK = false, U = {};
+let glOK = false, depthOK = false, U = {};
 (function initGL() {
     if (!gl) return;
     const sh = (type, src) => {
@@ -1554,7 +1565,10 @@ let glOK = false, U = {};
         if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { console.error(gl.getShaderInfoLog(s)); return null; }
         return s;
     };
-    const vs = sh(gl.VERTEX_SHADER, VS), fs = sh(gl.FRAGMENT_SHADER, FS);
+    // per-pixel depth: whichever surface is really nearer the glass wins, whatever order things are drawn in
+    depthOK = !!gl.getExtension('EXT_frag_depth');
+    const vs = sh(gl.VERTEX_SHADER, VS);
+    const fs = sh(gl.FRAGMENT_SHADER, depthOK ? '#extension GL_EXT_frag_depth : enable\n#define USE_DEPTH\n' + FS : FS);
     if (!vs || !fs) return;
     const p = gl.createProgram(); gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { console.error(gl.getProgramInfoLog(p)); return; }
@@ -1564,7 +1578,7 @@ let glOK = false, U = {};
     const loc = gl.getAttribLocation(p, 'aPos');
     gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     for (const n of ['uCenter', 'uSize', 'uRes', 'uMode', 'uPx', 'uSeed', 'uShadow', 'uA', 'uB', 'uC', 'uTint', 'uFelt', 'uRot', 'uL',
-                     'uObj', 'uObjB', 'uObjC', 'uCount', 'uSelf', 'uDepth', 'uRail', 'uSelfT', 'uSelfPos', 'uSink'])
+                     'uObj', 'uObjB', 'uObjC', 'uCount', 'uSelf', 'uDepth', 'uRail', 'uSelfT', 'uSelfPos', 'uSink', 'uZRange'])
         U[n] = gl.getUniformLocation(p, n);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     glOK = true;
@@ -1592,7 +1606,11 @@ const scaleOf = b => 1 + 0.12 * Math.max(0, restZ(b) - b.z) / Math.max(1, D);
 
 function renderToys() {
     // far (near the felt) first, closest to the glass last
-    const order = bodies.slice().sort((a, b) => (b.z - ext(b)) - (a.z - ext(a)));
+    for (const b of bodies) {
+        const k = b.z;   // center distance into the box
+        b.drawKey = b.drawKey === undefined || Math.abs(k - b.drawKey) > 3 ? k : b.drawKey;
+    }
+    const order = bodies.slice().sort((a, b) => b.drawKey - a.drawKey);
     if (!glOK) {
         for (const b of order) {
             const c = b.look.a;
@@ -1602,7 +1620,7 @@ function renderToys() {
         return;
     }
     gl.viewport(0, 0, glC.width, glC.height);
-    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform2f(U.uRes, W, H);
     gl.uniform3fv(U.uFelt, FELT);
     gl.uniform3f(U.uL, Lx, Ly, Lz);
@@ -1619,11 +1637,16 @@ function renderToys() {
     gl.uniform1f(U.uCount, bodies.length);
     gl.uniform1f(U.uDepth, D); gl.uniform1f(U.uRail, RAIL);
 
-    gl.uniform1f(U.uMode, 7);  // felt: ray-traced shadows
+    gl.uniform1f(U.uMode, 7);  // felt: ray-traced shadows (no depth: it's the floor under everything)
     gl.uniform1f(U.uSelf, -1);
     gl.uniform2f(U.uCenter, W / 2, H / 2);
     gl.uniform2f(U.uSize, W / 2, H / 2);
+    gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (depthOK) {
+        gl.uniform1f(U.uZRange, D + 1200);
+        gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
+    }
 
     // toys that just fell: shrink into the hole and fade
     for (let i = sinking.length - 1; i >= 0; i--) {

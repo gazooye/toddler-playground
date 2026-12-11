@@ -2,7 +2,7 @@
 
 A single-file web toy (`index.html`) for a 1-year-old: a phone-sized "box" of marbles and coins on green felt that reacts to tilting and shaking the phone. Goal: calm, tactile, short sessions — not a screen-time hook.
 
-Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v20**.
+Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v21**.
 
 ## Hosting
 
@@ -18,6 +18,7 @@ Everything lives in **one self-contained `index.html`** (no build, no libraries)
 - One WebGL program, per-toy quads. Fragment shader modes: 0 unused, 1 opaque veined swirl, 2 aventurine (sparkle flakes), 3 pearl, 4 cat's eye (ray-marched glass vanes), 5 clear swirl with gold flecks, 6 coin (ray-cast thin cylinder: heads = flower, tails = star, reeded edge), 7 felt shadow pass.
 - **Ray-traced shadows**: felt pixels and toy surfaces trace toward the light against all toys (spheres + tilted discs), soft penumbra, glass casts lighter shadows; felt gets contact darkening (AO).
 - **Light comes from "up" = opposite of gravity** (rain-like), smoothed.
+- **Per-pixel depth** (`EXT_frag_depth`): every toy pixel writes its real distance into the box, so overlaps are always right whatever the draw order (fixes coins flipping in front of / behind each other). Toys are still drawn far-to-near by center depth with a little hysteresis, only so soft edges blend nicely. Falls back to plain sorting if the extension is missing.
 - **Adaptive resolution**: WebGL canvas pixel density follows frame drops (learns refresh rate, steps 0.85× down / 1.07× up, remembers failed ceiling). Readout in menu.
 - Toys: 8 marbles (2 cat's eye, 1 clear swirl, 2 aventurine, 1 veined swirl, 1 pearl, 1 larger "shooter") + 3 coins (gold, silver, copper).
 
