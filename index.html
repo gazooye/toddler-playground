@@ -481,18 +481,50 @@ for (const C of COINS) bodies.push({ kind: 'coin', look: { mode: 6, ...C }, rel:
 for (const b of bodies) Object.assign(b, {
     r: 0, t: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0,
     q: b.kind === 'coin' ? (a => [Math.cos(a), 0, 0, Math.sin(a)])(Math.random() * 3) : randomQuat(),
-    held: null, seed: Math.random() * 50, im: 1, iI: [0, 0, 0], I: 1, onFloor: true, floorJ: 0,
+    held: null, seed: Math.random() * 50, im: 1, ia: 0, ib: 0, ax: [0, 0, 1], onFloor: true, floorJ: 0,
 });
 
-const ext = b => b.kind === 'coin' ? b.t : b.r;     // half-size toward the screen
+// ---- small 3D helpers ----
+const Z_AXIS = [0, 0, 1];
+function mat(q) {   // object -> world, row-major
+    const [w, x, y, z] = q;
+    return [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+            2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+            2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)];
+}
+const mv = (m, v) => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]];
+const mtv = (m, v) => [m[0] * v[0] + m[3] * v[1] + m[6] * v[2], m[1] * v[0] + m[4] * v[1] + m[7] * v[2], m[2] * v[0] + m[5] * v[1] + m[8] * v[2]];
+const axisOf = q => { const [w, x, y, z] = q; return [2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)]; };
+
+// half-size toward the screen (a tilted coin sticks up more than a flat one)
+function ext(b) {
+    if (b.kind !== 'coin') return b.r;
+    const az = Math.min(1, Math.abs(b.ax[2]));
+    return az * b.t + b.r * Math.sqrt(Math.max(0, 1 - az * az));
+}
 const restZ = b => D - ext(b);
 
 function setInertia(b) {
-    b.I = (b.kind === 'coin' ? 0.5 : 0.4) * b.m * b.r * b.r;
-    if (b.held) { b.im = 1 / (b.m * CFG.HELD_MASS_FACTOR); b.iI = [0, 0, 0]; return; }
-    b.im = 1 / b.m;
-    // coins never flip; in planar mode marbles only spin around the screen normal
-    b.iI = (b.kind === 'coin' || planar) ? [0, 0, 1 / b.I] : [1 / b.I, 1 / b.I, 1 / b.I];
+    const m = b.m, R = b.r;
+    if (b.kind === 'coin') { b.Iz = 0.5 * m * R * R; b.Ixy = 0.25 * m * R * R + m * (2 * b.t) ** 2 / 12; }
+    else { b.Iz = b.Ixy = 0.4 * m * R * R; }
+    if (b.held && b.kind !== 'coin') { b.im = 1 / (m * CFG.HELD_MASS_FACTOR); b.ia = 0; b.ib = 0; return; }
+    b.im = 1 / m;
+    if (planar) { b.ia = 0; b.ib = 1 / b.Iz; }                          // only spin around the screen normal
+    else if (b.kind === 'coin') { b.ia = 1 / b.Ixy; b.ib = 1 / b.Iz - 1 / b.Ixy; }   // free to tilt, roll, flip
+    else { b.ia = 1 / b.Ixy; b.ib = 0; }
+}
+// inverse inertia (world) times a vector
+function invI(b, x, y, z) {
+    const a = planar ? Z_AXIS : b.ax;
+    const d = (a[0] * x + a[1] * y + a[2] * z) * b.ib;
+    return [b.ia * x + d * a[0], b.ia * y + d * a[1], b.ia * z + d * a[2]];
+}
+
+function flattenCoin(b) {
+    const m = mat(b.q), yaw = Math.atan2(m[3], m[0]);
+    b.q = [Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2)];
+    b.ax = [0, 0, 1];
 }
 
 function applySize() {
@@ -502,7 +534,7 @@ function applySize() {
         b.t = b.kind === 'coin' ? b.r * 0.1 : 0;
         setInertia(b);
     }
-    let maxD = 0; for (const b of bodies) maxD = Math.max(maxD, 2 * ext(b));
+    let maxD = 0; for (const b of bodies) maxD = Math.max(maxD, b.kind === 'coin' ? 2 * b.t : 2 * b.r);
     D = Math.max(2 * R * S.depth / 100, maxD + 2);
     if (planar) for (const b of bodies) { b.z = restZ(b); b.vz = 0; }
     else for (const b of bodies) b.z = Math.min(b.z, restZ(b));
@@ -511,7 +543,10 @@ function applySize() {
 function setMode(isPlanar) {
     planar = isPlanar; S.mode = planar ? 'planar' : 'real';
     for (const b of bodies) {
-        if (planar) { b.z = restZ(b); b.vz = 0; b.wx = 0; b.wy = 0; }
+        if (planar) {
+            if (b.kind === 'coin') flattenCoin(b);
+            b.z = restZ(b); b.vz = 0; b.wx = 0; b.wy = 0;
+        }
         setInertia(b);
     }
     settle(30);
@@ -525,7 +560,13 @@ function setMode(isPlanar) {
 // flicker on/off every step (that flicker is what made squeezed piles creep and spin).
 let MARGIN = 0;
 function addC(list, A, B, nx, ny, nz, rA, rB, pen, mu, e, type) {
-    list.push({ A, B, nx, ny, nz, rA, rB, pen, mu, e, type, jn: 0, tx: 0, ty: 0, tz: 0, kn: 1, bias: 0 });
+    const c = { A, B, nx, ny, nz, rA, rB, pen, mu, e, type, jn: 0, tx: 0, ty: 0, tz: 0, kn: 1, bias: 0, w: 1, mute: false };
+    list.push(c); return c;
+}
+// several contacts describing one touch share the positional push and make one sound
+function group(C, start) {
+    const n = C.length - start;
+    for (let i = start; i < C.length; i++) { C[i].w = 1 / Math.max(1, n); C[i].mute = i > start; }
 }
 
 function pairMu(a, b) {
@@ -534,56 +575,97 @@ function pairMu(a, b) {
 }
 const pairE = (a, b) => (a.kind === 'coin' || b.kind === 'coin') ? BOUNCE.coin : BOUNCE.marble;
 
-function sphereCoin(C, s, c, sphereIsA) {
-    const dx = s.x - c.x, dy = s.y - c.y, dz = s.z - c.z;
-    const rho = Math.hypot(dx, dy);
-    if (rho > c.r + s.r + MARGIN || Math.abs(dz) > c.t + s.r + MARGIN) return;
-    const k = rho > c.r ? c.r / rho : 1;
-    const cx = dx * k, cy = dy * k, cz = Math.max(-c.t, Math.min(c.t, dz));
-    const ex = dx - cx, ey = dy - cy, ez = dz - cz, dist = Math.hypot(ex, ey, ez);
-    let nx, ny, nz, pen;
-    if (dist > 1e-6) {
-        if (dist >= s.r + MARGIN) return;
-        nx = ex / dist; ny = ey / dist; nz = ez / dist; pen = s.r - dist;
-    } else {
-        const pr = c.r - rho, pz = c.t - Math.abs(dz);
-        if (pz < pr) { nx = 0; ny = 0; nz = dz >= 0 ? 1 : -1; pen = s.r + pz; }
-        else { nx = rho > 1e-6 ? dx / rho : 1; ny = rho > 1e-6 ? dy / rho : 0; nz = 0; pen = s.r + pr; }
+const RIM_N = 12;
+// points around both rims of a coin: offsets from its center, in world space
+function rimPoints(b) {
+    const m = mat(b.q), out = [];
+    for (let k = 0; k < RIM_N; k++) {
+        const a = k * 2 * Math.PI / RIM_N, lx = Math.cos(a) * b.r, ly = Math.sin(a) * b.r;
+        out.push(mv(m, [lx, ly, -b.t]), mv(m, [lx, ly, b.t]));
     }
-    // n points from coin to sphere
-    const rS = [-nx * s.r, -ny * s.r, -nz * s.r], rC = [cx, cy, cz];
-    if (sphereIsA) addC(C, s, c, -nx, -ny, -nz, rS, rC, pen, MU.mc, BOUNCE.coin, 'pair');
-    else addC(C, c, s, nx, ny, nz, rC, rS, pen, MU.mc, BOUNCE.coin, 'pair');
+    return out;
+}
+
+// closest feature of a (possibly tilted) coin to a local point; returns normal (local, out of coin), pen, point
+function coinFeature(c, l, radius) {
+    const rho = Math.hypot(l[0], l[1]);
+    const k = rho > c.r ? c.r / rho : 1;
+    const cl = [l[0] * k, l[1] * k, Math.max(-c.t, Math.min(c.t, l[2]))];
+    const ex = l[0] - cl[0], ey = l[1] - cl[1], ez = l[2] - cl[2], dist = Math.hypot(ex, ey, ez);
+    if (dist > 1e-6) {
+        if (dist >= radius + MARGIN) return null;
+        return { n: [ex / dist, ey / dist, ez / dist], pen: radius - dist, cl };
+    }
+    const pr = c.r - rho, pz = c.t - Math.abs(l[2]);
+    if (pz < pr) return { n: [0, 0, l[2] >= 0 ? 1 : -1], pen: radius + pz, cl };
+    return { n: [rho > 1e-6 ? l[0] / rho : 1, rho > 1e-6 ? l[1] / rho : 0, 0], pen: radius + pr, cl };
+}
+
+function sphereCoin(C, s, c, sphereIsA) {
+    const d = [s.x - c.x, s.y - c.y, s.z - c.z];
+    if (Math.hypot(d[0], d[1], d[2]) > c.r + c.t + s.r + MARGIN) return;
+    const m = mat(c.q);
+    const f = coinFeature(c, mtv(m, d), s.r);
+    if (!f) return;
+    const n = mv(m, f.n);              // from coin toward sphere
+    const rS = [-n[0] * s.r, -n[1] * s.r, -n[2] * s.r], rC = mv(m, f.cl);
+    if (sphereIsA) addC(C, s, c, -n[0], -n[1], -n[2], rS, rC, f.pen, MU.mc, BOUNCE.coin, 'pair');
+    else addC(C, c, s, n[0], n[1], n[2], rC, rS, f.pen, MU.mc, BOUNCE.coin, 'pair');
+}
+
+// rim points of `owner` poking into `coin`
+function rimIntoCoin(C, owner, coin) {
+    const m = mat(coin.q);
+    for (const ro of rimPoints(owner)) {
+        const p = [owner.x + ro[0] - coin.x, owner.y + ro[1] - coin.y, owner.z + ro[2] - coin.z];
+        if (Math.abs(p[0]) > coin.r + MARGIN || Math.abs(p[1]) > coin.r + MARGIN || Math.abs(p[2]) > coin.r + MARGIN) continue;
+        const f = coinFeature(coin, mtv(m, p), 0);
+        if (!f) continue;
+        const n = mv(m, f.n);
+        addC(C, coin, owner, n[0], n[1], n[2], p, ro, f.pen, MU.cc, BOUNCE.coin, 'pair');
+    }
 }
 
 function coinCoin(C, a, b) {
-    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, dxy = Math.hypot(dx, dy);
-    const penR = a.r + b.r - dxy, penZ = a.t + b.t - Math.abs(dz);
-    if (penR <= -MARGIN || penZ <= -MARGIN) return;
-    const ux = dxy > 1e-6 ? dx / dxy : 1, uy = dxy > 1e-6 ? dy / dxy : 0;
-    if (penZ < penR) {   // stacked: push apart along z
-        const sz = dz >= 0 ? 1 : -1;
-        const off = Math.max(0, Math.min(dxy, a.r - penR / 2));
-        const px = ux * off, py = uy * off;
-        addC(C, a, b, 0, 0, sz, [px, py, sz * a.t], [px - dx, py - dy, -sz * b.t], penZ, MU.cc, BOUNCE.coin, 'pair');
-    } else {             // side by side
-        addC(C, a, b, ux, uy, 0, [ux * a.r, uy * a.r, dz / 2], [-ux * b.r, -uy * b.r, -dz / 2], penR, MU.cc, BOUNCE.coin, 'pair');
+    if (Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) > a.r + b.r + MARGIN) return;
+    const start = C.length;
+    rimIntoCoin(C, a, b); rimIntoCoin(C, b, a);
+    group(C, start);
+}
+
+// walls, felt and glass for a coin: test its rim points against each plane
+function coinPlanes(C, b) {
+    const pts = rimPoints(b);
+    const planes = [
+        [1, 0, 0, p => RAIL - (b.x + p[0]), MU.wall, BOUNCE.wall, 'wall'],
+        [-1, 0, 0, p => b.x + p[0] - (W - RAIL), MU.wall, BOUNCE.wall, 'wall'],
+        [0, 1, 0, p => RAIL - (b.y + p[1]), MU.wall, BOUNCE.wall, 'wall'],
+        [0, -1, 0, p => b.y + p[1] - (H - RAIL), MU.wall, BOUNCE.wall, 'wall'],
+        [0, 0, -1, p => b.z + p[2] - D, MU.coinFelt, BOUNCE.felt, 'floor'],
+        [0, 0, 1, p => -(b.z + p[2]), MU.glass, BOUNCE.glass, 'lid'],
+    ];
+    for (const [nx, ny, nz, penOf, mu, e, type] of planes) {
+        const start = C.length;
+        for (const p of pts) {
+            const pen = penOf(p);
+            if (pen > -MARGIN) addC(C, null, b, nx, ny, nz, null, p, pen, mu, e, type);
+        }
+        group(C, start);
     }
 }
 
 function genContacts() {
     const C = [];
     for (const b of bodies) {
+        if (b.kind === 'coin' && !planar) { coinPlanes(C, b); continue; }
         const r = b.r;
         if (b.x - r < RAIL + MARGIN) addC(C, null, b, 1, 0, 0, null, [-r, 0, 0], RAIL - (b.x - r), MU.wall, BOUNCE.wall, 'wall');
         if (b.x + r > W - RAIL - MARGIN) addC(C, null, b, -1, 0, 0, null, [r, 0, 0], b.x + r - (W - RAIL), MU.wall, BOUNCE.wall, 'wall');
         if (b.y - r < RAIL + MARGIN) addC(C, null, b, 0, 1, 0, null, [0, -r, 0], RAIL - (b.y - r), MU.wall, BOUNCE.wall, 'wall');
         if (b.y + r > H - RAIL - MARGIN) addC(C, null, b, 0, -1, 0, null, [0, r, 0], b.y + r - (H - RAIL), MU.wall, BOUNCE.wall, 'wall');
         if (!planar) {
-            const h = ext(b);
-            if (b.z + h > D - MARGIN) addC(C, null, b, 0, 0, -1, null, [0, 0, h], b.z + h - D,
-                b.kind === 'coin' ? MU.coinFelt : MU.marbleFelt, BOUNCE.felt, 'floor');
-            if (b.z - h < MARGIN) addC(C, null, b, 0, 0, 1, null, [0, 0, -h], h - b.z, MU.glass, BOUNCE.glass, 'lid');
+            if (b.z + r > D - MARGIN) addC(C, null, b, 0, 0, -1, null, [0, 0, r], b.z + r - D, MU.marbleFelt, BOUNCE.felt, 'floor');
+            if (b.z - r < MARGIN) addC(C, null, b, 0, 0, 1, null, [0, 0, -r], r - b.z, MU.glass, BOUNCE.glass, 'lid');
         }
     }
     for (let i = 0; i < bodies.length; i++) {
@@ -621,13 +703,14 @@ function velAt(b, r) {
 function applyImp(b, r, px, py, pz, sign) {
     if (!b) return;
     b.vx += sign * px * b.im; b.vy += sign * py * b.im; b.vz += sign * pz * b.im;
-    const tx = r[1] * pz - r[2] * py, ty = r[2] * px - r[0] * pz, tz = r[0] * py - r[1] * px;
-    b.wx += sign * tx * b.iI[0]; b.wy += sign * ty * b.iI[1]; b.wz += sign * tz * b.iI[2];
+    const dw = invI(b, r[1] * pz - r[2] * py, r[2] * px - r[0] * pz, r[0] * py - r[1] * px);
+    b.wx += sign * dw[0]; b.wy += sign * dw[1]; b.wz += sign * dw[2];
 }
 function effMass(b, r, dx, dy, dz) {
     if (!b) return 0;
     const cx = r[1] * dz - r[2] * dy, cy = r[2] * dx - r[0] * dz, cz = r[0] * dy - r[1] * dx;
-    return b.im + cx * cx * b.iI[0] + cy * cy * b.iI[1] + cz * cz * b.iI[2];
+    const ic = invI(b, cx, cy, cz);
+    return b.im + cx * ic[0] + cy * ic[1] + cz * ic[2];
 }
 function relVel(c) {
     const vb = velAt(c.B, c.rB), va = velAt(c.A, c.rA);
@@ -635,13 +718,15 @@ function relVel(c) {
 }
 
 function playContactSound(c, speed) {
+    if (c.mute) return;
     if (c.type === 'pair') impactSound(c.A, c.B, speed);
     else if (c.type === 'wall') cushionSound(c.B, speed);
     else if (c.type === 'floor') feltDropSound(c.B, speed);
     else if (c.type === 'lid') glassTapSound(c.B, speed);
 }
 
-function solve(C, h, aMag) {
+// joints: a held coin is pulled by the exact point the finger grabbed
+function solve(C, h, aMag, joints) {
     const quiet = Math.max(80, 2 * aMag * h);   // ignore the tiny "approach" that gravity adds each step
     for (const c of C) {
         const rv = relVel(c);
@@ -660,7 +745,6 @@ function solve(C, h, aMag) {
             const nj = Math.max(0, c.jn + dj); dj = nj - c.jn; c.jn = nj;
             applyImp(c.A, c.rA, c.nx * dj, c.ny * dj, c.nz * dj, -1);
             applyImp(c.B, c.rB, c.nx * dj, c.ny * dj, c.nz * dj, 1);
-            // friction
             rv = relVel(c);
             const vn2 = rv[0] * c.nx + rv[1] * c.ny + rv[2] * c.nz;
             const vtx = rv[0] - c.nx * vn2, vty = rv[1] - c.ny * vn2, vtz = rv[2] - c.nz * vn2;
@@ -678,6 +762,16 @@ function solve(C, h, aMag) {
             applyImp(c.A, c.rA, px, py, pz, -1);
             applyImp(c.B, c.rB, px, py, pz, 1);
         }
+        for (const j of joints) {   // pull the grabbed point toward the finger, with a force limit
+            for (let ax = 0; ax < 3; ax++) {
+                const v = velAt(j.b, j.r)[ax];
+                const k = effMass(j.b, j.r, ax === 0 ? 1 : 0, ax === 1 ? 1 : 0, ax === 2 ? 1 : 0);
+                if (k <= 0) continue;
+                const acc = Math.max(-j.max, Math.min(j.max, j.J[ax] + (j.v[ax] - v) / k));
+                const dj = acc - j.J[ax]; j.J[ax] = acc;
+                applyImp(j.b, j.r, ax === 0 ? dj : 0, ax === 1 ? dj : 0, ax === 2 ? dj : 0, 1);
+            }
+        }
     }
     for (const c of C) {
         if (c.type === 'floor') c.B.floorJ += c.jn;
@@ -693,14 +787,14 @@ function project(iters) {
         for (const c of C) {
             const ia = c.A ? c.A.im : 0, ib = c.B ? c.B.im : 0, s = ia + ib;
             if (s <= 0 || c.pen <= 0.3) continue;
-            const k = (c.pen - 0.3) * 0.8 / s;
+            const k = (c.pen - 0.3) * 0.8 * c.w / s;
             if (c.A) { c.A.x -= c.nx * k * ia; c.A.y -= c.ny * k * ia; c.A.z -= c.nz * k * ia; }
             c.B.x += c.nx * k * ib; c.B.y += c.ny * k * ib; c.B.z += c.nz * k * ib;
         }
         if (planar) for (const b of bodies) b.z = restZ(b);
     }
 }
-function settle(n) { for (const b of bodies) if (!b.held) b.im = 1 / b.m; project(n); }
+function settle(n) { for (const b of bodies) if (!(b.held && b.kind !== 'coin')) b.im = 1 / b.m; project(n); }
 
 // =====================================================================
 //  STEP
@@ -713,9 +807,23 @@ function step(h) {
     const az = (gravZ + shakeZ * boost) * g;
     const aXY = Math.hypot(ax, ay);
     const Np = Math.min(2 * g, Math.abs(az));   // planar: how hard toys press on the felt
+    const joints = [];
 
     for (const b of bodies) {
         b.px = b.x; b.py = b.y; b.pz = b.z; b.floorJ = 0; b.supJ = 0;
+        if (b.held && b.kind === 'coin') {
+            const m = mat(b.q), r = mv(m, b.held.local);
+            const px = b.x + r[0], py = b.y + r[1], pz = b.z + r[2];
+            const tz = planar ? pz : 8;   // realistic: lift the grabbed spot up to the glass, the coin hangs from it
+            let vx = (b.held.x - px) * CFG.DRAG_STIFFNESS, vy = (b.held.y - py) * CFG.DRAG_STIFFNESS, vz = (tz - pz) * CFG.DRAG_STIFFNESS * 0.6;
+            const sp = Math.hypot(vx, vy, vz);
+            if (sp > CFG.DRAG_MAX_SPEED) { const k = CFG.DRAG_MAX_SPEED / sp; vx *= k; vy *= k; vz *= k; }
+            joints.push({ b, r, v: [vx, vy, planar ? 0 : vz], J: [0, 0, 0], max: b.m * 10 * PX_PER_G * h });
+            const k = Math.exp(-h * 1.5);   // calm the swinging a little
+            b.wx *= k; b.wy *= k; b.wz *= k;
+            b.vx += ax * h; b.vy += ay * h; if (!planar) b.vz += az * h;
+            continue;
+        }
         if (b.held) {
             const tz = planar ? restZ(b) : ext(b) + 1;   // realistic: lift it up against the glass
             let dvx = (b.held.x - b.x) * CFG.DRAG_STIFFNESS, dvy = (b.held.y - b.y) * CFG.DRAG_STIFFNESS;
@@ -747,7 +855,7 @@ function step(h) {
     MARGIN = 2;
     const C = genContacts();
     MARGIN = 0;
-    solve(C, h, Math.hypot(ax, ay, az));
+    solve(C, h, Math.hypot(ax, ay, az), joints);
 
     // rolling resistance / spin loss on the felt (realistic)
     if (!planar) {
@@ -755,7 +863,7 @@ function step(h) {
             b.onFloor = b.floorJ > 0;
             if (b.held || b.supJ <= 0) continue;
             const N = b.supJ * b.im / h;
-            if (b.kind === 'coin') { b.wz *= Math.exp(-h * 4); continue; }
+            if (b.kind === 'coin') { const k = Math.exp(-h * 0.4); b.wx *= k; b.wy *= k; b.wz *= k; continue; }
             const sp = Math.hypot(b.vx, b.vy);
             if (b.onFloor && sp < 4 && aXY < CFG.ROLL_STICK * N) { b.vx = b.vy = 0; b.wx = b.wy = 0; }
             else if (sp > 0) {
@@ -777,13 +885,14 @@ function step(h) {
         const nz = z + 0.5 * h * (oz * w + ox * y - oy * x);
         const l = Math.hypot(nw, nx, ny, nz) || 1;
         b.q = [nw / l, nx / l, ny / l, nz / l];
+        if (b.kind === 'coin') { if (planar) b.ax = [0, 0, 1]; else b.ax = axisOf(b.q); }
         b.qx = b.x; b.qy = b.y; b.qz = b.z;
     }
 
     project(3);
 
     for (const b of bodies) {
-        if (b.held) { b.vx = (b.x - b.px) / h; b.vy = (b.y - b.py) / h; b.vz = (b.z - b.pz) / h; continue; }
+        if (b.held && b.kind !== 'coin') { b.vx = (b.x - b.px) / h; b.vy = (b.y - b.py) / h; b.vz = (b.z - b.pz) / h; continue; }
         const cx = b.x - b.qx, cy = b.y - b.qy, cz = b.z - b.qz, c = Math.hypot(cx, cy, cz);
         if (c > 1e-4) {   // pushed against our motion: drop that part of the velocity
             const ux = cx / c, uy = cy / c, uz = cz / c, along = b.vx * ux + b.vy * uy + b.vz * uz;
@@ -801,7 +910,8 @@ function sleepCheck(b) {
     const sp = Math.hypot(b.vx, b.vy, b.vz), wr = Math.hypot(b.wx, b.wy, b.wz) * b.r;
     if (b.asleep) {
         b.ax_ = (b.ax_ || 0) * 0.95 + b.vx; b.ay_ = (b.ay_ || 0) * 0.95 + b.vy; b.az_ = (b.az_ || 0) * 0.95 + b.vz;
-        if (Math.hypot(b.ax_, b.ay_, b.az_) > 6 || sp > 40) {
+        b.wr_ = (b.wr_ || 0) * 0.95 + wr;
+        if (Math.hypot(b.ax_, b.ay_, b.az_) > 6 || sp > 40 || b.wr_ > 12) {
             b.asleep = false; b.slow = 0;
             if (sp <= 40) { b.vx = b.ax_ * 0.05; b.vy = b.ay_ * 0.05; b.vz = b.az_ * 0.05; }
             return;
@@ -810,7 +920,7 @@ function sleepCheck(b) {
         return;
     }
     if (sp < 6 && wr < 6) {
-        if (++b.slow > 30) { b.asleep = true; b.ax_ = b.ay_ = b.az_ = 0; b.vx = b.vy = b.vz = 0; b.wx = b.wy = b.wz = 0; }
+        if (++b.slow > 30) { b.asleep = true; b.ax_ = b.ay_ = b.az_ = b.wr_ = 0; b.vx = b.vy = b.vz = 0; b.wx = b.wy = b.wz = 0; }
     } else b.slow = 0;
 }
 
@@ -837,6 +947,7 @@ varying vec2 vWorld;
 uniform float uMode, uPx, uSeed, uShadow;
 uniform vec4 uObj[16];    // x, y, z, radius (world px; z into the screen)
 uniform vec4 uObjB[16];   // kind (0 sphere, 1 coin), opacity
+uniform vec4 uObjC[16];   // coin axis
 uniform float uCount, uSelf, uDepth, uRail, uSelfT;
 uniform vec4 uSelfPos;
 uniform vec2 uRes;
@@ -869,10 +980,12 @@ float shadowVis(vec3 P){
                 float w = max(1.5, t * 0.05);
                 occ = 1.0 - smoothstep(o.w - w, o.w + w, d);
             }
-        } else if (abs(uL.z) > 0.02) {
-            float t = (o.z - P.z) / uL.z;
+        } else {
+            vec3 ax = uObjC[i].xyz;
+            float dn = dot(uL, ax);
+            float t = abs(dn) > 0.02 ? dot(o.xyz - P, ax) / dn : -1.0;
             if (t > 0.5) {
-                float d = length(P.xy + uL.xy * t - o.xy);
+                float d = length(P + uL * t - o.xyz);
                 float w = max(1.5, t * 0.05);
                 occ = 1.0 - smoothstep(o.w - w, o.w + w, d);
             }
@@ -936,42 +1049,86 @@ vec3 shadeGlass(vec2 uv, vec3 n, float z, float vis){
     return acc * mix(vec3(1.0), uTint, 0.5) + tr * back;
 }
 
-float coinH(vec2 p){
+// side < 0: heads (flower), side > 0: tails (star)
+float coinH(vec2 p, float side){
     float r = length(p), a = atan(p.y, p.x);
     float rim = smoothstep(0.80, 0.84, r);
     float seg = 6.2831853 / 36.0;
     float bx = (fract(a / seg) - 0.5) * seg * 0.74;
     float beads = 1.0 - smoothstep(0.018, 0.03, length(vec2(r - 0.74, bx)));
-    float petal = 0.30 + 0.09 * cos(a * 6.0);
-    float flower = 1.0 - smoothstep(petal - 0.02, petal + 0.01, r);
-    float center = 1.0 - smoothstep(0.08, 0.11, r);
     float ring = 1.0 - smoothstep(0.012, 0.022, abs(r - 0.5));
-    return rim + beads * 0.6 + flower * 0.55 - center * 0.3 + ring * 0.4;
+    float motif;
+    if (side < 0.0) {
+        float petal = 0.30 + 0.09 * cos(a * 6.0);
+        float flower = 1.0 - smoothstep(petal - 0.02, petal + 0.01, r);
+        float center = 1.0 - smoothstep(0.08, 0.11, r);
+        motif = flower * 0.55 - center * 0.3;
+    } else {
+        float k = pow(0.5 + 0.5 * cos(a * 5.0), 3.0);
+        float sr = mix(0.15, 0.42, k);
+        motif = (1.0 - smoothstep(sr - 0.02, sr + 0.01, r)) * 0.55;
+    }
+    return rim + beads * 0.6 + motif + ring * 0.4;
 }
 
-vec3 shadeCoin(vec2 uv, float rr){
-    vec2 p = (uRot * vec3(uv, 0.0)).xy;
-    float e = 0.012;
-    float h = coinH(p);
-    float hx = (coinH(p + vec2(e, 0.0)) - coinH(p - vec2(e, 0.0))) / (2.0 * e);
-    float hy = (coinH(p + vec2(0.0, e)) - coinH(p - vec2(0.0, e))) / (2.0 * e);
-    vec3 g = vec3(hx, hy, 0.0) * uRot;
-    vec3 n = normalize(vec3(-g.xy * 0.035, -1.0));
-    float bev = smoothstep(0.9, 1.0, rr);
-    n = normalize(n + vec3(uv / max(rr, 0.001) * bev * 1.6, 0.0));
-    vec3 refl = reflect(D0, n);
-    float vis = shadowVis(vec3(uSelfPos.xy + uv * uSelfPos.w, uSelfPos.z - uSelfT - 0.5));
-    float wear = fbm(vec3(p * 7.0, uSeed));
-    vec3 metal = uA * (0.85 + 0.3 * wear);
-    float ao = mix(0.7, 1.0, clamp(h, 0.0, 1.0));
+// Ray-cast a thin cylinder in its own frame, so a coin can tilt, stand on edge and flip
+vec4 shadeCoin(vec2 uv){
+    vec3 o = uRot * vec3(uv, -3.0);
+    vec3 d = uRot * D0;
+    float tn = uSelfT / uSelfPos.w;
+    float best = 1e9, kind = 0.0;
+    vec3 hp = vec3(0.0);
+    if (abs(d.z) > 1e-4) {
+        for (int k = 0; k < 2; k++) {
+            float zf = k == 0 ? -tn : tn;
+            float s = (zf - o.z) / d.z;
+            vec3 p = o + d * s;
+            if (s > 0.0 && s < best && dot(p.xy, p.xy) <= 1.0) { best = s; hp = p; kind = k == 0 ? -1.0 : 1.0; }
+        }
+    }
+    float sideS = 1e9;
+    float A = dot(d.xy, d.xy);
+    if (A > 1e-6) {
+        float B = dot(o.xy, d.xy), Cc = dot(o.xy, o.xy) - 1.0;
+        float disc = B * B - A * Cc;
+        if (disc >= 0.0) {
+            float s = (-B - sqrt(disc)) / A;
+            vec3 p = o + d * s;
+            if (s > 0.0 && abs(p.z) <= tn) { sideS = s; if (s < best) { best = s; hp = p; kind = 2.0; } }
+        }
+    }
+    if (best > 1e8) return vec4(0.0);
+
+    vec3 n; float ao = 1.0; vec3 metal = uA;
+    if (kind < 1.5) {
+        vec2 p = hp.xy; float rr = length(p);
+        float e = 0.012;
+        float h = coinH(p, kind);
+        float hx = (coinH(p + vec2(e, 0.0), kind) - coinH(p - vec2(e, 0.0), kind)) / (2.0 * e);
+        float hy = (coinH(p + vec2(0.0, e), kind) - coinH(p - vec2(0.0, e), kind)) / (2.0 * e);
+        n = normalize(vec3(-hx * 0.035, -hy * 0.035, kind));
+        float bev = smoothstep(0.9, 1.0, rr);
+        n = normalize(n + vec3(p / max(rr, 0.001) * bev * 1.6, 0.0));
+        ao = mix(0.7, 1.0, clamp(h, 0.0, 1.0));
+        metal *= (0.85 + 0.3 * fbm(vec3(p * 7.0, uSeed + kind))) * (1.0 + sin(rr * 260.0) * 0.03);
+    } else {   // reeded edge
+        float ang = atan(hp.y, hp.x);
+        n = normalize(vec3(hp.xy, 0.0) + vec3(-sin(ang), cos(ang), 0.0) * sin(ang * 140.0) * 0.25);
+        metal *= 0.8;
+    }
+    vec3 nw = normalize(n * uRot);                       // object -> world
+    vec3 Pw = uSelfPos.xyz + (hp * uRot) * uSelfPos.w;
+    float vis = shadowVis(Pw + nw * 0.5);
+    vec3 refl = reflect(D0, nw);
     // brushed metal: broad soft sheen + a tight glint, so a flat face under the light isn't blown out
     float c = max(dot(refl, uL), 0.0);
     float toward = 0.5 + 0.5 * dot(refl, uL);
     vec3 room = mix(uFelt * 0.5, vec3(0.58, 0.62, 0.66), smoothstep(0.15, 0.85, toward)) * (0.75 + 0.25 * vis);
-    vec3 col = metal * (room * 0.95 + vis * (pow(c, 3.0) * 0.28 + 0.12 * max(dot(n, uL), 0.0))) * ao;
+    vec3 col = metal * (room * 0.95 + vis * (pow(c, 3.0) * 0.28 + 0.12 * max(dot(nw, uL), 0.0))) * ao;
     col += uB * pow(c, 400.0) * 1.2 * vis;
-    col *= 1.0 + sin(length(p) * 260.0) * 0.03;
-    return col;
+    float alpha = 1.0;
+    if (kind < 1.5 && sideS > 1e8) alpha = clamp((1.0 - length(hp.xy)) * uPx, 0.0, 1.0);
+    return vec4(col, alpha);
 }
 
 void main(){
@@ -1003,7 +1160,10 @@ void main(){
     float edge = clamp((1.0 - rr) * uPx * 0.9, 0.0, 1.0);
     vec3 col;
     if (uMode > 5.5) {
-        col = shadeCoin(uv, rr);
+        vec4 cc = shadeCoin(uv);
+        if (cc.a <= 0.0) discard;
+        gl_FragColor = vec4(cc.rgb * cc.a, cc.a);
+        return;
     } else {
         float z = sqrt(max(0.0, 1.0 - r2));
         vec3 n = vec3(uv, -z);
@@ -1064,7 +1224,7 @@ let glOK = false, U = {};
     const loc = gl.getAttribLocation(p, 'aPos');
     gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     for (const n of ['uCenter', 'uSize', 'uRes', 'uMode', 'uPx', 'uSeed', 'uShadow', 'uA', 'uB', 'uC', 'uTint', 'uFelt', 'uRot', 'uL',
-                     'uObj', 'uObjB', 'uCount', 'uSelf', 'uDepth', 'uRail', 'uSelfT', 'uSelfPos'])
+                     'uObj', 'uObjB', 'uObjC', 'uCount', 'uSelf', 'uDepth', 'uRail', 'uSelfT', 'uSelfPos'])
         U[n] = gl.getUniformLocation(p, n);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     glOK = true;
@@ -1108,13 +1268,14 @@ function renderToys() {
     gl.uniform3f(U.uL, Lx, Ly, Lz);
 
     // all toys go to the shader so every pixel can trace toward the light
-    const objA = new Float32Array(64), objB = new Float32Array(64);
+    const objA = new Float32Array(64), objB = new Float32Array(64), objC = new Float32Array(64);
     bodies.forEach((b, i) => {
         objA.set([b.x, b.y, b.z, b.r], i * 4);
+        objC.set([b.ax[0], b.ax[1], b.ax[2], b.t], i * 4);
         const glass = b.look.mode === 4 || b.look.mode === 5;
         objB.set([b.kind === 'coin' ? 1 : 0, glass ? 0.55 : 0.92, 0, 0], i * 4);
     });
-    gl.uniform4fv(U.uObj, objA); gl.uniform4fv(U.uObjB, objB);
+    gl.uniform4fv(U.uObj, objA); gl.uniform4fv(U.uObjB, objB); gl.uniform4fv(U.uObjC, objC);
     gl.uniform1f(U.uCount, bodies.length);
     gl.uniform1f(U.uDepth, D); gl.uniform1f(U.uRail, RAIL);
 
@@ -1191,6 +1352,15 @@ fxC.addEventListener('pointerdown', (e) => {
     if (hit) {
         const [tx, ty] = clampTarget(hit, x, y);
         hit.held = { x: tx, y: ty };
+        if (hit.kind === 'coin') {   // remember where on the coin the finger landed
+            const a = hit.ax, m = mat(hit.q);
+            const pz = Math.abs(a[2]) > 0.15 ? hit.z - (a[0] * (x - hit.x) + a[1] * (y - hit.y)) / a[2] : hit.z;
+            const l = mtv(m, [x - hit.x, y - hit.y, pz - hit.z]);
+            const rho = Math.hypot(l[0], l[1]), k = rho > hit.r * 0.92 ? hit.r * 0.92 / rho : 1;
+            hit.held.local = [l[0] * k, l[1] * k, 0];
+            hit.held.x = x; hit.held.y = y;
+            hit.asleep = false;
+        }
         setInertia(hit);
         grabSound(hit);
     }
@@ -1207,7 +1377,9 @@ fxC.addEventListener('pointermove', (e) => {
     st.vx = st.vx * 0.5 + ((x - st.lx) / dt) * 0.5;
     st.vy = st.vy * 0.5 + ((y - st.ly) / dt) * 0.5;
     if (st.body) {
-        const [tx, ty] = clampTarget(st.body, x, y);
+        const [tx, ty] = st.body.kind === 'coin'
+            ? [Math.max(RAIL, Math.min(W - RAIL, x)), Math.max(RAIL, Math.min(H - RAIL, y))]
+            : clampTarget(st.body, x, y);
         st.body.held.x = tx; st.body.held.y = ty;
     } else if (manualTiltMode) {
         gravX = Math.max(-1, Math.min(1, gravX + (x - st.lx) * 0.008));
@@ -1225,7 +1397,7 @@ function endPointer(e) {
     if (b) {
         b.held = null;
         setInertia(b);
-        if (st.moved && performance.now() - st.lt < 80) {
+        if (b.kind !== 'coin' && st.moved && performance.now() - st.lt < 80) {   // coins already carry the swing
             const s = Math.hypot(st.vx, st.vy), max = CFG.MAX_SPEED * 0.9;
             const k = s > max ? max / s : 1;
             b.vx = st.vx * k; b.vy = st.vy * k;
