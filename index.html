@@ -9,6 +9,7 @@
     html, body {
         margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         background: #123b28; touch-action: none; overscroll-behavior: none;
+        font-family: system-ui, sans-serif;
     }
     canvas { position: absolute; left: 0; top: 0; width: 100vw; height: 100vh; display: block; }
     #fx { z-index: 3; }
@@ -20,13 +21,33 @@
     .hud-box {
         background: rgba(0, 0, 0, 0.45); color: #cfe8dc; padding: 8px 12px;
         font: 12px monospace; border-radius: 12px; pointer-events: auto;
+        max-width: 55vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
     }
     .btns { display: flex; gap: 8px; }
     .btn {
         background: rgba(255, 255, 255, 0.18); color: white; border: 2px solid rgba(255, 255, 255, 0.3);
-        padding: 10px 14px; font: 600 14px system-ui, sans-serif; border-radius: 24px;
-        cursor: pointer; pointer-events: auto;
+        padding: 10px 14px; font: 600 15px system-ui, sans-serif; border-radius: 24px;
+        cursor: pointer; pointer-events: auto; min-width: 44px; min-height: 44px;
     }
+    #menu {
+        position: absolute; z-index: 20; top: 80px; right: 22px; width: min(340px, calc(100vw - 44px));
+        background: rgba(12, 30, 22, 0.92); color: #e8f3ee; border: 1px solid rgba(255,255,255,0.18);
+        border-radius: 18px; padding: 16px; display: grid; gap: 14px;
+        box-shadow: 0 12px 40px rgba(0,0,0,0.45);
+    }
+    #menu[hidden] { display: none; }
+    #menu .row { display: grid; gap: 6px; font-size: 15px; }
+    #menu .row > span { display: flex; justify-content: space-between; }
+    #menu b { font-weight: 600; color: #ffe8a3; }
+    #menu input[type=range] { width: 100%; height: 32px; accent-color: #ffd36b; }
+    #menu .note { font-size: 12px; opacity: 0.7; margin-top: -8px; }
+    .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .seg button {
+        min-height: 44px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.25);
+        background: transparent; color: inherit; font: 600 15px system-ui, sans-serif;
+    }
+    .seg button.on { background: #ffd36b; color: #1b2a20; border-color: #ffd36b; }
+    #menu-close { width: 100%; }
 </style>
 </head>
 <body>
@@ -38,35 +59,53 @@
 <div id="ui-overlay">
     <div id="hud" class="hud-box">Tap Play for sensors</div>
     <div class="btns">
-        <button id="mode-btn" class="btn">Planar</button>
+        <button id="menu-btn" class="btn" aria-label="Settings">⚙</button>
         <button id="fullscreen-btn" class="btn">Play!</button>
     </div>
+</div>
+
+<div id="menu" hidden>
+    <div class="row">
+        <span>Mode</span>
+        <div class="seg">
+            <button data-mode="planar">Planar</button>
+            <button data-mode="real">Realistic 3D</button>
+        </div>
+    </div>
+    <label class="row"><span>Size <b id="v-size"></b></span><input id="s-size" type="range" min="40" max="130" step="5"></label>
+    <label class="row"><span>Gravity <b id="v-gravity"></b></span><input id="s-gravity" type="range" min="5" max="100" step="5"></label>
+    <label class="row"><span>Shake strength <b id="v-shake"></b></span><input id="s-shake" type="range" min="0" max="400" step="10"></label>
+    <label class="row"><span>Box depth <b id="v-depth"></b></span><input id="s-depth" type="range" min="110" max="400" step="10"></label>
+    <div class="note">Box depth is in marble widths and only matters in Realistic 3D.</div>
+    <button id="menu-close" class="btn">Done</button>
 </div>
 
 <script>
 {
 // =====================================================================
-//  TUNING
+//  SETTINGS (menu) + TUNING
 // =====================================================================
+const DEFAULTS = { mode: 'planar', size: 100, gravity: 25, shake: 220, depth: 220 };
+let S = { ...DEFAULTS };
+try { Object.assign(S, JSON.parse(localStorage.getItem('toddlerPlayground.v8') || '{}')); } catch (e) {}
+function saveSettings() { try { localStorage.setItem('toddlerPlayground.v8', JSON.stringify(S)); } catch (e) {} }
+
 const CFG = {
-    GRAVITY_SCALE: 0.6,     // 1 = real-world speed for marbles this size; lower = calmer
-    SHAKE_BOOST: 2.2,       // shakes push this much harder than in reality ("light" toys)
     SHAKE_DEADZONE: 0.06,   // g, ignores hand tremor
     GRAVITY_FOLLOW: 0.06,   // how fast the tilt estimate follows the sensor
     MAX_SPEED: 3200,        // px/s
-    MARBLE_GRIP: 0.2,       // glass skidding on felt (only while it isn't rolling cleanly)
-    ROLL_RESIST: 0.012,     // felt rolling resistance (as a fraction of g)
+    ROLL_RESIST: 0.012,     // felt rolling resistance (fraction of g)
     ROLL_STICK: 0.02,       // tilt (g) below which a resting marble stays put
-    COIN_STATIC: 0.30,      // tilt (g) needed to start a coin sliding
-    COIN_KINETIC: 0.22,     // sliding friction of a coin on felt
-    WALL_BOUNCE: 0.5,       // soft cushions
-    MARBLE_BOUNCE: 0.85,
-    COIN_BOUNCE: 0.5,
-    CONTACT_FRICTION: 0.08, // rub between touching objects (makes them spin)
-    DRAG_STIFFNESS: 28,     // how tightly a dragged toy follows the finger
+    COIN_STATIC: 0.30,      // planar mode: tilt (g) needed to start a coin sliding
+    COIN_KINETIC: 0.22,     // planar mode: coin sliding friction
+    DRAG_STIFFNESS: 28,
     DRAG_MAX_SPEED: 2600,
-    HELD_MASS_FACTOR: 5,    // a dragged toy pushes like it's 5x heavier (not infinitely)
+    HELD_MASS_FACTOR: 5,    // a dragged toy pushes like it's 5x heavier (never infinitely)
+    SOLVER_ITERS: 6,
 };
+// friction / bounce per surface pair
+const MU = { marbleFelt: 0.3, coinFelt: 0.27, glass: 0.05, wall: 0.25, mm: 0.05, mc: 0.1, cc: 0.15 };
+const BOUNCE = { felt: 0.3, glass: 0.45, wall: 0.5, marble: 0.85, coin: 0.5 };
 const FELT = [0.13, 0.40, 0.27];
 
 // =====================================================================
@@ -81,8 +120,9 @@ const hud = document.getElementById('hud');
 
 let W = innerWidth, H = innerHeight, DPR = 1;
 const RAIL = 16;
-const R0 = Math.max(18, Math.min(40, Math.min(W, H) * 0.062)); // marble radius, px
-const PX_PER_G = 9.81 * (R0 / 0.008);  // R0 px == 8 mm (a 16 mm marble)
+const BASE_R = 2 * Math.max(18, Math.min(40, Math.min(W, H) * 0.062));  // marble radius at size 100%
+const PX_PER_G = 9.81 * ((BASE_R / 2) / 0.008);  // fixed world scale, independent of the size setting
+let D = 0;  // box depth (px), floor at z = D, screen glass at z = 0
 let tableC = null;
 
 function buildTable() {
@@ -93,8 +133,6 @@ function buildTable() {
     const g = t.createRadialGradient(W / 2, H * 0.45, 0, W / 2, H / 2, Math.hypot(W, H) * 0.6);
     g.addColorStop(0, '#2f7d55'); g.addColorStop(1, '#1a5236');
     t.fillStyle = g; t.fillRect(0, 0, W, H);
-
-    // felt grain
     const n = document.createElement('canvas'); n.width = n.height = 96;
     const nc = n.getContext('2d'); const id = nc.createImageData(96, 96);
     for (let i = 0; i < 96 * 96; i++) {
@@ -104,20 +142,16 @@ function buildTable() {
     }
     nc.putImageData(id, 0, 0);
     t.fillStyle = t.createPattern(n, 'repeat'); t.fillRect(0, 0, W, H);
-
-    // shadow under the cushion lips
-    const S = 14;
+    const SH = 14;
     const sh = (x0, y0, x1, y1, rx, ry, rw, rh) => {
         const gr = t.createLinearGradient(x0, y0, x1, y1);
         gr.addColorStop(0, 'rgba(0,0,0,0.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
         t.fillStyle = gr; t.fillRect(rx, ry, rw, rh);
     };
-    sh(0, RAIL, 0, RAIL + S, 0, RAIL, W, S);
-    sh(0, H - RAIL, 0, H - RAIL - S, 0, H - RAIL - S, W, S);
-    sh(RAIL, 0, RAIL + S, 0, RAIL, 0, S, H);
-    sh(W - RAIL, 0, W - RAIL - S, 0, W - RAIL - S, 0, S, H);
-
-    // soft cushions
+    sh(0, RAIL, 0, RAIL + SH, 0, RAIL, W, SH);
+    sh(0, H - RAIL, 0, H - RAIL - SH, 0, H - RAIL - SH, W, SH);
+    sh(RAIL, 0, RAIL + SH, 0, RAIL, 0, SH, H);
+    sh(W - RAIL, 0, W - RAIL - SH, 0, W - RAIL - SH, 0, SH, H);
     const rail = (pts, x0, y0, x1, y1) => {
         const gr = t.createLinearGradient(x0, y0, x1, y1);
         gr.addColorStop(0, '#0c2e1f'); gr.addColorStop(0.65, '#1d5a3d'); gr.addColorStop(1, '#3c8c63');
@@ -140,8 +174,9 @@ function resize() {
     bg.setTransform(DPR, 0, 0, DPR, 0, 0);
     fx.setTransform(DPR, 0, 0, DPR, 0, 0);
     buildTable();
-    if (typeof bodies !== 'undefined') bodies.forEach(clampToBox);
+    if (bodiesReady) settle(20);
 }
+let bodiesReady = false;
 
 // =====================================================================
 //  AUDIO (soft, velvety, synthesized)
@@ -165,7 +200,6 @@ function buildAudio() {
     const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3800; lp.Q.value = 0.4;
     master = actx.createGain(); master.gain.value = 0.9;
     master.connect(lp); lp.connect(comp); comp.connect(actx.destination);
-
     const sr = actx.sampleRate, len = sr * 2;
     const brown = actx.createBuffer(1, len, sr), white = actx.createBuffer(1, len, sr);
     const bd = brown.getChannelData(0), wd = white.getChannelData(0);
@@ -174,8 +208,6 @@ function buildAudio() {
         const w = Math.random() * 2 - 1;
         last = (last + 0.02 * w) / 1.02; bd[i] = last * 3.5; wd[i] = w * 0.5;
     }
-
-    // Rolling on felt: low rumble, gently "grainy"
     const rs = actx.createBufferSource(); rs.buffer = brown; rs.loop = true;
     rollFilt = actx.createBiquadFilter(); rollFilt.type = 'bandpass'; rollFilt.frequency.value = 220; rollFilt.Q.value = 0.9;
     const am = actx.createGain(); am.gain.value = 0.7;
@@ -185,8 +217,6 @@ function buildAudio() {
     rollGain = actx.createGain(); rollGain.gain.value = 0;
     rs.connect(rollFilt); rollFilt.connect(am); am.connect(rollGain); rollGain.connect(master);
     rs.start();
-
-    // Coins sliding on felt: a quiet hush
     const ss = actx.createBufferSource(); ss.buffer = white; ss.loop = true;
     const sf = actx.createBiquadFilter(); sf.type = 'bandpass'; sf.frequency.value = 1300; sf.Q.value = 1.2;
     const sl = actx.createBiquadFilter(); sl.type = 'lowpass'; sl.frequency.value = 2400;
@@ -202,7 +232,6 @@ function voiceOK() {
     voiceTimes.push(t); return true;
 }
 
-// Sine partials, soft attack, low-passed: never sharp
 function softTone(partials, vol, decay, cutoff, attack = 0.004, endMul = 1) {
     if (!actx || !master || !voiceOK()) return;
     const t = actx.currentTime;
@@ -244,13 +273,12 @@ function buzz(ms) {
 }
 
 function impactSound(a, b, speed) {
-    if (!actx) return;
     const s = Math.min(1, speed / 1600);
-    if (s < 0.025) return;
+    if (!actx || s < 0.025) return;
     const vol = 0.02 + 0.33 * Math.pow(s, 1.3);
     const coins = (a.kind === 'coin') + (b.kind === 'coin');
     if (coins === 0) {
-        const f = 600 * Math.sqrt(R0 / ((a.r + b.r) / 2)) * jitter();
+        const f = 600 * Math.sqrt(BASE_R / (a.r + b.r)) * jitter();
         softTone([[f, 1], [f * 2.03, 0.16]], vol, 0.07 + 0.05 * s, 900 + 1500 * s, 0.003);
     } else if (coins === 1) {
         const f = 1150 * jitter();
@@ -263,15 +291,29 @@ function impactSound(a, b, speed) {
 }
 
 function cushionSound(b, speed) {
-    if (!actx) return;
     const s = Math.min(1, speed / 1600);
-    if (s < 0.03) return;
+    if (!actx || s < 0.03) return;
     const vol = 0.04 + 0.34 * Math.pow(s, 1.2);
-    const f = 150 * Math.pow(R0 / b.r, 0.3) * jitter();
+    const f = 150 * Math.pow(BASE_R / 2 / b.r, 0.3) * jitter();
     softTone([[f, 1], [f * 0.63, 0.5]], vol, 0.09 + 0.05 * s, 520, 0.005, 0.65);
     softPuff(vol * 0.25, 420, 0.07);
     if (b.kind === 'coin') softTone([[1300 * jitter(), 1]], vol * 0.08, 0.1, 1600);
     if (s > 0.6) buzz(15);
+}
+
+function feltDropSound(b, speed) {   // landing back on the felt
+    const s = Math.min(1, speed / 1400);
+    if (!actx || s < 0.04) return;
+    const vol = 0.03 + 0.25 * Math.pow(s, 1.2);
+    softTone([[110 * jitter(), 1], [70, 0.6]], vol, 0.08 + 0.04 * s, 380, 0.006, 0.7);
+    softPuff(vol * 0.3, 300, 0.06);
+}
+
+function glassTapSound(b, speed) {   // bumping the screen glass
+    const s = Math.min(1, speed / 1400);
+    if (!actx || s < 0.04) return;
+    const f = (b.kind === 'coin' ? 1500 : 950) * jitter();
+    softTone([[f, 1], [f * 1.7, 0.2]], 0.02 + 0.14 * s, 0.07, 1300, 0.004);
 }
 
 function grabSound(b) {
@@ -290,9 +332,9 @@ function fireworkSound() {
 function updateLoopSounds() {
     if (!actx || !rollGain) return;
     let roll = 0, rollW = 0, slide = 0;
-    const press = Math.min(1.5, normalG);
+    const press = Math.min(1.5, Math.abs(gravZ));
     for (const b of bodies) {
-        if (b.held) continue;
+        if (b.held || !b.onFloor) continue;
         const sp = Math.hypot(b.vx, b.vy);
         if (sp < 8) continue;
         const k = Math.min(1, sp / 1400) * press;
@@ -308,13 +350,12 @@ function updateLoopSounds() {
 }
 
 // =====================================================================
-//  SENSORS  ->  felt acceleration (in g)
+//  SENSORS  ->  felt acceleration (in g). z > 0 = toward the floor (away from you)
 // =====================================================================
-let gravX = 0, gravY = 0;          // slow part (tilt)
-let shakeX = 0, shakeY = 0;        // fast part (shaking)
-let normalG = 1;                   // how hard toys are pressed onto the felt
-let shakeSumX = 0, shakeSumY = 0, shakeSamples = 0;
-let baseX = 0, baseY = 0, baseInit = false, zSm = 1;
+let gravX = 0, gravY = 0, gravZ = 1;      // slow part (tilt)
+let shakeX = 0, shakeY = 0, shakeZ = 0;   // fast part (shaking)
+let sumX = 0, sumY = 0, sumZ = 0, samples = 0;
+let baseX = 0, baseY = 0, baseZ = 1, baseInit = false;
 let sensorsActive = false, manualTiltMode = false, lastHud = 0;
 
 function toScreen(gx, gy) {
@@ -330,29 +371,27 @@ function handleDeviceMotion(e) {
     if (!acc || acc.x === null || acc.y === null) return;
     const G = 9.81;
     sensorsActive = true; manualTiltMode = false;
-    const [fx_, fy_] = toScreen(-acc.x / G, acc.y / G);
-    if (!baseInit) { baseX = fx_; baseY = fy_; baseInit = true; }
-    baseX += (fx_ - baseX) * CFG.GRAVITY_FOLLOW;
-    baseY += (fy_ - baseY) * CFG.GRAVITY_FOLLOW;
+    const [sx, sy] = toScreen(-acc.x / G, acc.y / G);
+    const sz = (acc.z === null || acc.z === undefined ? G : acc.z) / G;
+    if (!baseInit) { baseX = sx; baseY = sy; baseZ = sz; baseInit = true; }
+    const F = CFG.GRAVITY_FOLLOW;
+    baseX += (sx - baseX) * F; baseY += (sy - baseY) * F; baseZ += (sz - baseZ) * F;
     gravX = Math.max(-1, Math.min(1, baseX));
     gravY = Math.max(-1, Math.min(1, baseY));
-    shakeSumX += fx_ - baseX; shakeSumY += fy_ - baseY; shakeSamples++;
-    if (acc.z !== null && acc.z !== undefined) {
-        zSm = zSm * 0.6 + (acc.z / G) * 0.4;
-        normalG = Math.min(2, Math.abs(zSm));
-    }
+    gravZ = Math.max(-1, Math.min(1, baseZ));
+    sumX += sx - baseX; sumY += sy - baseY; sumZ += sz - baseZ; samples++;
     const t = performance.now();
     if (t - lastHud > 300) { lastHud = t; hud.innerText = `Motion X${acc.x.toFixed(1)} Y${acc.y.toFixed(1)} Z${(acc.z || 0).toFixed(1)}`; }
 }
 
 function consumeShake() {
-    if (shakeSamples > 0) {
-        const sx = shakeSumX / shakeSamples, sy = shakeSumY / shakeSamples;
-        shakeSumX = shakeSumY = 0; shakeSamples = 0;
-        const m = Math.hypot(sx, sy);
+    if (samples > 0) {
+        const sx = sumX / samples, sy = sumY / samples, sz = sumZ / samples;
+        sumX = sumY = sumZ = 0; samples = 0;
+        const m = Math.hypot(sx, sy, sz);
         const keep = m > CFG.SHAKE_DEADZONE ? (m - CFG.SHAKE_DEADZONE) / m : 0;
-        shakeX = sx * keep; shakeY = sy * keep;
-    } else { shakeX *= 0.5; shakeY *= 0.5; }
+        shakeX = sx * keep; shakeY = sy * keep; shakeZ = sz * keep;
+    } else { shakeX *= 0.5; shakeY *= 0.5; shakeZ *= 0.5; }
 }
 
 function handleDeviceOrientation(e) {
@@ -362,7 +401,7 @@ function handleDeviceOrientation(e) {
     const b = e.beta * Math.PI / 180, g = e.gamma * Math.PI / 180;
     const [sx, sy] = toScreen(Math.sin(g), Math.sin(b));
     gravX = gravX * 0.72 + sx * 0.28; gravY = gravY * 0.72 + sy * 0.28;
-    normalG = Math.abs(Math.cos(b) * Math.cos(g));
+    gravZ = Math.cos(b) * Math.cos(g);
     const t = performance.now();
     if (t - lastHud > 300) { lastHud = t; hud.innerText = `Orient B${e.beta.toFixed(0)} G${e.gamma.toFixed(0)}`; }
 }
@@ -385,25 +424,25 @@ async function requestSensorPermissions() {
 // =====================================================================
 //  TOYS
 // =====================================================================
-let planar = true;  // true: rotation only around the screen normal
+let planar = S.mode !== 'real';
 
 // Shader modes: 1 opaque swirl, 2 aventurine, 3 pearl, 4 cat's eye, 5 clear swirl, 6 coin
 const LOOKS = [
-    { mode: 4, a: [0.95, 0.30, 0.12], b: [1.0, 0.80, 0.20], tint: [0.93, 0.98, 1.0] },     // cat's eye
-    { mode: 4, a: [0.15, 0.45, 0.95], b: [0.95, 0.95, 0.98], tint: [0.88, 1.0, 0.93] },     // cat's eye, green glass
-    { mode: 5, a: [0.95, 0.15, 0.25], b: [0.98, 0.98, 1.0], c: [0.15, 0.35, 0.95], tint: [0.95, 0.98, 1.0] }, // clear swirl
-    { mode: 2, a: [0.03, 0.06, 0.22], b: [0.10, 0.18, 0.45], c: [1.0, 0.80, 0.42] },       // aventurine blue/gold
-    { mode: 2, a: [0.02, 0.10, 0.07], b: [0.05, 0.25, 0.18], c: [0.85, 0.92, 1.0] },       // aventurine green/silver
-    { mode: 1, a: [0.96, 0.94, 0.90], b: [0.85, 0.12, 0.10], c: [0.12, 0.30, 0.80] },      // opaque swirl
-    { mode: 1, a: [1.0, 0.82, 0.30], b: [0.95, 0.42, 0.08], c: [0.55, 0.06, 0.05] },       // sunset swirl
-    { mode: 3, a: [0.97, 0.92, 0.92], b: [0.90, 0.80, 0.95] },                              // pearl
-    { mode: 3, a: [0.75, 0.93, 0.90], b: [0.70, 0.82, 0.98] },                              // mint pearl
+    { mode: 4, a: [0.95, 0.30, 0.12], b: [1.0, 0.80, 0.20], tint: [0.93, 0.98, 1.0] },
+    { mode: 4, a: [0.15, 0.45, 0.95], b: [0.95, 0.95, 0.98], tint: [0.88, 1.0, 0.93] },
+    { mode: 5, a: [0.95, 0.15, 0.25], b: [0.98, 0.98, 1.0], c: [0.15, 0.35, 0.95], tint: [0.95, 0.98, 1.0] },
+    { mode: 2, a: [0.03, 0.06, 0.22], b: [0.10, 0.18, 0.45], c: [1.0, 0.80, 0.42] },
+    { mode: 2, a: [0.02, 0.10, 0.07], b: [0.05, 0.25, 0.18], c: [0.85, 0.92, 1.0] },
+    { mode: 1, a: [0.96, 0.94, 0.90], b: [0.85, 0.12, 0.10], c: [0.12, 0.30, 0.80] },
+    { mode: 1, a: [1.0, 0.82, 0.30], b: [0.95, 0.42, 0.08], c: [0.55, 0.06, 0.05] },
+    { mode: 3, a: [0.97, 0.92, 0.92], b: [0.90, 0.80, 0.95] },
+    { mode: 3, a: [0.75, 0.93, 0.90], b: [0.70, 0.82, 0.98] },
     { mode: 5, a: [1.0, 0.65, 0.10], b: [0.10, 0.70, 0.55], c: [0.98, 0.98, 1.0], tint: [1.0, 0.97, 0.9], shooter: true },
 ];
 const COINS = [
-    { a: [1.0, 0.78, 0.36], b: [1.0, 0.95, 0.8] },   // gold
-    { a: [0.86, 0.88, 0.92], b: [1, 1, 1] },          // silver
-    { a: [0.85, 0.48, 0.30], b: [1.0, 0.85, 0.75] },  // copper
+    { a: [1.0, 0.78, 0.36], b: [1.0, 0.95, 0.8] },
+    { a: [0.86, 0.88, 0.92], b: [1, 1, 1] },
+    { a: [0.85, 0.48, 0.30], b: [1.0, 0.85, 0.75] },
 ];
 
 function randomQuat() {
@@ -412,182 +451,293 @@ function randomQuat() {
             Math.sqrt(u) * Math.sin(2 * Math.PI * w), Math.sqrt(u) * Math.cos(2 * Math.PI * w)];
 }
 
-function makeBody(kind, look, r, m) {
-    return {
-        kind, look, r, m, I: (kind === 'coin' ? 0.5 : 0.4) * m * r * r,
-        x: 0, y: 0, vx: 0, vy: 0, px: 0, py: 0,
-        wx: 0, wy: 0, wz: 0,
-        q: kind === 'coin' ? [Math.cos(Math.random() * 3), 0, 0, Math.sin(Math.random() * 3)] : randomQuat(),
-        held: null, lift: 0, seed: Math.random() * 50,
-    };
-}
-
 const bodies = [];
 for (const L of LOOKS) {
-    const r = L.shooter ? R0 * 1.3 : R0 * (0.95 + Math.random() * 0.1);
-    bodies.push(makeBody('marble', L, r, Math.pow(r / R0, 3)));
+    const rel = L.shooter ? 1.3 : 0.95 + Math.random() * 0.1;
+    bodies.push({ kind: 'marble', look: L, rel, m: Math.pow(rel, 3) });
 }
-for (const C of COINS) bodies.push(makeBody('coin', { mode: 6, ...C }, R0 * 1.4, 1.35));
+for (const C of COINS) bodies.push({ kind: 'coin', look: { mode: 6, ...C }, rel: 1.4, m: 1.35 });
+for (const b of bodies) Object.assign(b, {
+    r: 0, t: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0,
+    q: b.kind === 'coin' ? (a => [Math.cos(a), 0, 0, Math.sin(a)])(Math.random() * 3) : randomQuat(),
+    held: null, seed: Math.random() * 50, im: 1, iI: [0, 0, 0], I: 1, onFloor: true, floorJ: 0,
+});
 
-resize();
-window.addEventListener('resize', resize);
+const ext = b => b.kind === 'coin' ? b.t : b.r;     // half-size toward the screen
+const restZ = b => D - ext(b);
 
-// scatter without overlaps
-for (let i = 0; i < bodies.length; i++) {
-    const b = bodies[i];
-    for (let tries = 0; tries < 400; tries++) {
-        b.x = RAIL + b.r + Math.random() * (W - 2 * RAIL - 2 * b.r);
-        b.y = RAIL + b.r + 60 + Math.random() * (H - 2 * RAIL - 2 * b.r - 60);
-        let ok = true;
-        for (let j = 0; j < i; j++) {
-            const o = bodies[j];
-            if (Math.hypot(o.x - b.x, o.y - b.y) < o.r + b.r + 4) { ok = false; break; }
-        }
-        if (ok) break;
-    }
+function setInertia(b) {
+    b.I = (b.kind === 'coin' ? 0.5 : 0.4) * b.m * b.r * b.r;
+    if (b.held) { b.im = 1 / (b.m * CFG.HELD_MASS_FACTOR); b.iI = [0, 0, 0]; return; }
+    b.im = 1 / b.m;
+    // coins never flip; in planar mode marbles only spin around the screen normal
+    b.iI = (b.kind === 'coin' || planar) ? [0, 0, 1 / b.I] : [1 / b.I, 1 / b.I, 1 / b.I];
 }
 
-function clampToBox(b) {
-    b.x = Math.max(RAIL + b.r, Math.min(W - RAIL - b.r, b.x));
-    b.y = Math.max(RAIL + b.r, Math.min(H - RAIL - b.r, b.y));
-}
-
-const invMass = b => b.held ? 1 / (b.m * CFG.HELD_MASS_FACTOR) : 1 / b.m;
-
-// =====================================================================
-//  PHYSICS
-// =====================================================================
-function step(h) {
-    const g = PX_PER_G * CFG.GRAVITY_SCALE;
-    const ax = (gravX + shakeX * CFG.SHAKE_BOOST) * g;
-    const ay = (gravY + shakeY * CFG.SHAKE_BOOST) * g;
-    const N = normalG * g;
-    const aMag = Math.hypot(ax, ay);
-
+function applySize() {
+    const R = BASE_R * S.size / 100;
     for (const b of bodies) {
-        b.px = b.x; b.py = b.y;
-        if (b.held) {
-            let dvx = (b.held.x - b.x) * CFG.DRAG_STIFFNESS, dvy = (b.held.y - b.y) * CFG.DRAG_STIFFNESS;
-            const s = Math.hypot(dvx, dvy);
-            if (s > CFG.DRAG_MAX_SPEED) { dvx *= CFG.DRAG_MAX_SPEED / s; dvy *= CFG.DRAG_MAX_SPEED / s; }
-            b.vx = dvx; b.vy = dvy;
-            if (b.kind === 'marble' && !planar) { b.wx = b.vy / b.r; b.wy = -b.vx / b.r; } else { b.wx = b.wy = 0; }
-            b.wz *= Math.exp(-h * 4);
-        } else {
-            b.vx += ax * h; b.vy += ay * h;
-            const sp = Math.hypot(b.vx, b.vy);
-            if (b.kind === 'coin') {
-                if (sp < 6 && aMag < CFG.COIN_STATIC * N) { b.vx = 0; b.vy = 0; }
-                else if (sp > 0) {
-                    const d = Math.min(sp, CFG.COIN_KINETIC * N * h);
-                    b.vx -= b.vx / sp * d; b.vy -= b.vy / sp * d;
-                }
-                const wd = CFG.COIN_KINETIC * N * h * 2 / b.r;
-                b.wz -= Math.sign(b.wz) * Math.min(Math.abs(b.wz), wd);
-            } else if (planar) {
-                if (sp < 4 && aMag < CFG.ROLL_STICK * N) { b.vx = 0; b.vy = 0; }
-                else if (sp > 0) {
-                    const d = Math.min(sp, CFG.ROLL_RESIST * N * h);
-                    b.vx -= b.vx / sp * d; b.vy -= b.vy / sp * d;
-                }
-                b.wx = b.wy = 0;
-                b.wz *= Math.exp(-h * 1.2);
-            } else {
-                // Rolling sphere: friction at the contact point drives it toward rolling without slipping
-                const sx = b.vx + b.r * b.wy, sy = b.vy - b.r * b.wx;
-                const s = Math.hypot(sx, sy);
-                if (s > 1e-4) {
-                    const mag = Math.min(s * 2 / 7, CFG.MARBLE_GRIP * N * h);
-                    const dvx = -sx / s * mag, dvy = -sy / s * mag;
-                    b.vx += dvx; b.vy += dvy;
-                    b.wx += -2.5 / b.r * dvy; b.wy += 2.5 / b.r * dvx;
-                }
-                const sp2 = Math.hypot(b.vx, b.vy);
-                if (sp2 < 4 && s < 4 && aMag < CFG.ROLL_STICK * N) { b.vx = b.vy = 0; b.wx = b.wy = 0; }
-                else if (sp2 > 0) {
-                    const k = Math.max(0, 1 - CFG.ROLL_RESIST * N * h / sp2);
-                    b.vx *= k; b.vy *= k; b.wx *= k; b.wy *= k;
-                }
-                b.wz *= Math.exp(-h * 2);
-            }
-            const v = Math.hypot(b.vx, b.vy);
-            if (v > CFG.MAX_SPEED) { b.vx *= CFG.MAX_SPEED / v; b.vy *= CFG.MAX_SPEED / v; }
-        }
-        b.x += b.vx * h; b.y += b.vy * h;
+        b.r = R * b.rel;
+        b.t = b.kind === 'coin' ? b.r * 0.1 : 0;
+        setInertia(b);
     }
+    let maxD = 0; for (const b of bodies) maxD = Math.max(maxD, 2 * ext(b));
+    D = Math.max(2 * R * S.depth / 100, maxD + 2);
+    if (planar) for (const b of bodies) { b.z = restZ(b); b.vz = 0; }
+    else for (const b of bodies) b.z = Math.min(b.z, restZ(b));
+}
 
-    // --- object/object contacts (velocity) ---
+function setMode(isPlanar) {
+    planar = isPlanar; S.mode = planar ? 'planar' : 'real';
+    for (const b of bodies) {
+        if (planar) { b.z = restZ(b); b.vz = 0; b.wx = 0; b.wy = 0; }
+        setInertia(b);
+    }
+    settle(30);
+}
+
+// =====================================================================
+//  CONTACTS + SOLVER
+//  Coordinates: x right, y down, z into the screen. Floor at z = D, glass at z = 0.
+// =====================================================================
+function addC(list, A, B, nx, ny, nz, rA, rB, pen, mu, e, type) {
+    list.push({ A, B, nx, ny, nz, rA, rB, pen, mu, e, type, jn: 0, tx: 0, ty: 0, tz: 0, kn: 1, bias: 0 });
+}
+
+function pairMu(a, b) {
+    const c = (a.kind === 'coin') + (b.kind === 'coin');
+    return c === 0 ? MU.mm : c === 1 ? MU.mc : MU.cc;
+}
+const pairE = (a, b) => (a.kind === 'coin' || b.kind === 'coin') ? BOUNCE.coin : BOUNCE.marble;
+
+function sphereCoin(C, s, c, sphereIsA) {
+    const dx = s.x - c.x, dy = s.y - c.y, dz = s.z - c.z;
+    const rho = Math.hypot(dx, dy);
+    if (rho > c.r + s.r || Math.abs(dz) > c.t + s.r) return;
+    const k = rho > c.r ? c.r / rho : 1;
+    const cx = dx * k, cy = dy * k, cz = Math.max(-c.t, Math.min(c.t, dz));
+    const ex = dx - cx, ey = dy - cy, ez = dz - cz, dist = Math.hypot(ex, ey, ez);
+    let nx, ny, nz, pen;
+    if (dist > 1e-6) {
+        if (dist >= s.r) return;
+        nx = ex / dist; ny = ey / dist; nz = ez / dist; pen = s.r - dist;
+    } else {
+        const pr = c.r - rho, pz = c.t - Math.abs(dz);
+        if (pz < pr) { nx = 0; ny = 0; nz = dz >= 0 ? 1 : -1; pen = s.r + pz; }
+        else { nx = rho > 1e-6 ? dx / rho : 1; ny = rho > 1e-6 ? dy / rho : 0; nz = 0; pen = s.r + pr; }
+    }
+    // n points from coin to sphere
+    const rS = [-nx * s.r, -ny * s.r, -nz * s.r], rC = [cx, cy, cz];
+    if (sphereIsA) addC(C, s, c, -nx, -ny, -nz, rS, rC, pen, MU.mc, BOUNCE.coin, 'pair');
+    else addC(C, c, s, nx, ny, nz, rC, rS, pen, MU.mc, BOUNCE.coin, 'pair');
+}
+
+function coinCoin(C, a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, dxy = Math.hypot(dx, dy);
+    const penR = a.r + b.r - dxy, penZ = a.t + b.t - Math.abs(dz);
+    if (penR <= 0 || penZ <= 0) return;
+    const ux = dxy > 1e-6 ? dx / dxy : 1, uy = dxy > 1e-6 ? dy / dxy : 0;
+    if (penZ < penR) {   // stacked: push apart along z
+        const sz = dz >= 0 ? 1 : -1;
+        const off = Math.max(0, Math.min(dxy, a.r - penR / 2));
+        const px = ux * off, py = uy * off;
+        addC(C, a, b, 0, 0, sz, [px, py, sz * a.t], [px - dx, py - dy, -sz * b.t], penZ, MU.cc, BOUNCE.coin, 'pair');
+    } else {             // side by side
+        addC(C, a, b, ux, uy, 0, [ux * a.r, uy * a.r, dz / 2], [-ux * b.r, -uy * b.r, -dz / 2], penR, MU.cc, BOUNCE.coin, 'pair');
+    }
+}
+
+function genContacts() {
+    const C = [];
+    for (const b of bodies) {
+        const r = b.r;
+        if (b.x - r < RAIL) addC(C, null, b, 1, 0, 0, null, [-r, 0, 0], RAIL - (b.x - r), MU.wall, BOUNCE.wall, 'wall');
+        if (b.x + r > W - RAIL) addC(C, null, b, -1, 0, 0, null, [r, 0, 0], b.x + r - (W - RAIL), MU.wall, BOUNCE.wall, 'wall');
+        if (b.y - r < RAIL) addC(C, null, b, 0, 1, 0, null, [0, -r, 0], RAIL - (b.y - r), MU.wall, BOUNCE.wall, 'wall');
+        if (b.y + r > H - RAIL) addC(C, null, b, 0, -1, 0, null, [0, r, 0], b.y + r - (H - RAIL), MU.wall, BOUNCE.wall, 'wall');
+        if (!planar) {
+            const h = ext(b);
+            if (b.z + h > D) addC(C, null, b, 0, 0, -1, null, [0, 0, h], b.z + h - D,
+                b.kind === 'coin' ? MU.coinFelt : MU.marbleFelt, BOUNCE.felt, 'floor');
+            if (b.z - h < 0) addC(C, null, b, 0, 0, 1, null, [0, 0, -h], h - b.z, MU.glass, BOUNCE.glass, 'lid');
+        }
+    }
     for (let i = 0; i < bodies.length; i++) {
         for (let j = i + 1; j < bodies.length; j++) {
             const a = bodies[i], b = bodies[j];
-            const dx = b.x - a.x, dy = b.y - a.y, rs = a.r + b.r;
-            const d2 = dx * dx + dy * dy;
-            if (d2 >= rs * rs) continue;
-            const d = Math.sqrt(d2);
-            const nx = d > 1e-6 ? dx / d : 1, ny = d > 1e-6 ? dy / d : 0;
-            const vn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
-            if (vn >= 0) continue;
-            const ima = invMass(a), imb = invMass(b);
-            const anyCoin = a.kind === 'coin' || b.kind === 'coin';
-            const e = -vn > 60 ? (anyCoin ? CFG.COIN_BOUNCE : CFG.MARBLE_BOUNCE) : 0;
-            const jn = -(1 + e) * vn / (ima + imb);
-            a.vx -= jn * nx * ima; a.vy -= jn * ny * ima;
-            b.vx += jn * nx * imb; b.vy += jn * ny * imb;
-            // rubbing -> spin around the normal
-            const tx = -ny, ty = nx;
-            const vt = (b.vx - a.vx) * tx + (b.vy - a.vy) * ty - b.wz * b.r - a.wz * a.r;
-            const ia = a.held ? 0 : a.r * a.r / a.I, ib = b.held ? 0 : b.r * b.r / b.I;
-            let jt = -vt / (ima + imb + ia + ib);
-            const lim = CFG.CONTACT_FRICTION * jn;
-            jt = Math.max(-lim, Math.min(lim, jt));
-            a.vx -= jt * tx * ima; a.vy -= jt * ty * ima;
-            b.vx += jt * tx * imb; b.vy += jt * ty * imb;
-            if (!a.held) a.wz -= jt * a.r / a.I;
-            if (!b.held) b.wz -= jt * b.r / b.I;
-            if (-vn > 25) impactSound(a, b, -vn);
-        }
-    }
-
-    // --- cushions (velocity) ---
-    for (const b of bodies) {
-        const minX = RAIL + b.r, maxX = W - RAIL - b.r, minY = RAIL + b.r, maxY = H - RAIL - b.r;
-        const hit = (v) => { if (Math.abs(v) > 40) cushionSound(b, Math.abs(v)); return Math.abs(v) > 40 ? -v * CFG.WALL_BOUNCE : 0; };
-        if (b.x < minX && b.vx < 0) { b.vx = hit(b.vx); b.vy *= 0.97; }
-        if (b.x > maxX && b.vx > 0) { b.vx = hit(b.vx); b.vy *= 0.97; }
-        if (b.y < minY && b.vy < 0) { b.vy = hit(b.vy); b.vx *= 0.97; }
-        if (b.y > maxY && b.vy > 0) { b.vy = hit(b.vy); b.vx *= 0.97; }
-    }
-
-    // --- push overlaps apart (positions only, never adds energy) ---
-    for (const b of bodies) { b.qx = b.x; b.qy = b.y; }
-    for (let it = 0; it < 5; it++) {
-        for (let i = 0; i < bodies.length; i++) {
-            for (let j = i + 1; j < bodies.length; j++) {
-                const a = bodies[i], b = bodies[j];
-                const dx = b.x - a.x, dy = b.y - a.y, rs = a.r + b.r;
-                const d2 = dx * dx + dy * dy;
+            if (planar) {   // flat discs side by side, never overlapping
+                const dx = b.x - a.x, dy = b.y - a.y, rs = a.r + b.r, d2 = dx * dx + dy * dy;
                 if (d2 >= rs * rs) continue;
-                const d = Math.sqrt(d2);
-                const nx = d > 1e-6 ? dx / d : 1, ny = d > 1e-6 ? dy / d : 0;
-                const ov = rs - d, ima = invMass(a), imb = invMass(b), s = ima + imb;
-                a.x -= nx * ov * ima / s; a.y -= ny * ov * ima / s;
-                b.x += nx * ov * imb / s; b.y += ny * ov * imb / s;
+                const d = Math.sqrt(d2), nx = d > 1e-6 ? dx / d : 1, ny = d > 1e-6 ? dy / d : 0;
+                addC(C, a, b, nx, ny, 0, [nx * a.r, ny * a.r, 0], [-nx * b.r, -ny * b.r, 0], rs - d, pairMu(a, b), pairE(a, b), 'pair');
+            } else if (a.kind === 'marble' && b.kind === 'marble') {
+                const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, rs = a.r + b.r;
+                if (Math.abs(dx) > rs || Math.abs(dy) > rs || Math.abs(dz) > rs) continue;
+                const d = Math.hypot(dx, dy, dz);
+                if (d >= rs) continue;
+                const nx = d > 1e-6 ? dx / d : 0, ny = d > 1e-6 ? dy / d : 0, nz = d > 1e-6 ? dz / d : -1;
+                addC(C, a, b, nx, ny, nz, [nx * a.r, ny * a.r, nz * a.r], [-nx * b.r, -ny * b.r, -nz * b.r], rs - d, MU.mm, BOUNCE.marble, 'pair');
+            } else if (a.kind === 'coin' && b.kind === 'coin') {
+                coinCoin(C, a, b);
+            } else if (a.kind === 'marble') {
+                sphereCoin(C, a, b, true);
+            } else {
+                sphereCoin(C, b, a, false);
             }
         }
-        bodies.forEach(clampToBox);
     }
-    for (const b of bodies) {
-        if (b.held) { b.vx = (b.x - b.px) / h; b.vy = (b.y - b.py) / h; continue; }
-        // if we were pushed against our motion, drop that velocity part (keeps piles calm)
-        const cx = b.x - b.qx, cy = b.y - b.qy, c = Math.hypot(cx, cy);
-        if (c > 1e-4) {
-            const ux = cx / c, uy = cy / c, along = b.vx * ux + b.vy * uy;
-            if (along < 0) { b.vx -= along * ux; b.vy -= along * uy; }
+    return C;
+}
+
+function velAt(b, r) {
+    if (!b) return [0, 0, 0];
+    return [b.vx + b.wy * r[2] - b.wz * r[1], b.vy + b.wz * r[0] - b.wx * r[2], b.vz + b.wx * r[1] - b.wy * r[0]];
+}
+function applyImp(b, r, px, py, pz, sign) {
+    if (!b) return;
+    b.vx += sign * px * b.im; b.vy += sign * py * b.im; b.vz += sign * pz * b.im;
+    const tx = r[1] * pz - r[2] * py, ty = r[2] * px - r[0] * pz, tz = r[0] * py - r[1] * px;
+    b.wx += sign * tx * b.iI[0]; b.wy += sign * ty * b.iI[1]; b.wz += sign * tz * b.iI[2];
+}
+function effMass(b, r, dx, dy, dz) {
+    if (!b) return 0;
+    const cx = r[1] * dz - r[2] * dy, cy = r[2] * dx - r[0] * dz, cz = r[0] * dy - r[1] * dx;
+    return b.im + cx * cx * b.iI[0] + cy * cy * b.iI[1] + cz * cz * b.iI[2];
+}
+function relVel(c) {
+    const vb = velAt(c.B, c.rB), va = velAt(c.A, c.rA);
+    return [vb[0] - va[0], vb[1] - va[1], vb[2] - va[2]];
+}
+
+function playContactSound(c, speed) {
+    if (c.type === 'pair') impactSound(c.A, c.B, speed);
+    else if (c.type === 'wall') cushionSound(c.B, speed);
+    else if (c.type === 'floor') feltDropSound(c.B, speed);
+    else if (c.type === 'lid') glassTapSound(c.B, speed);
+}
+
+function solve(C, h, aMag) {
+    const quiet = Math.max(80, 2 * aMag * h);   // ignore the tiny "approach" that gravity adds each step
+    for (const c of C) {
+        const rv = relVel(c);
+        const vn = rv[0] * c.nx + rv[1] * c.ny + rv[2] * c.nz;
+        c.kn = effMass(c.A, c.rA, c.nx, c.ny, c.nz) + effMass(c.B, c.rB, c.nx, c.ny, c.nz);
+        c.bias = vn < -quiet ? -c.e * vn : 0;
+        if (vn < -quiet) playContactSound(c, -vn);
+    }
+    for (let it = 0; it < CFG.SOLVER_ITERS; it++) {
+        for (const c of C) {
+            if (c.kn <= 0) continue;
+            let rv = relVel(c);
+            const vn = rv[0] * c.nx + rv[1] * c.ny + rv[2] * c.nz;
+            let dj = (c.bias - vn) / c.kn;
+            const nj = Math.max(0, c.jn + dj); dj = nj - c.jn; c.jn = nj;
+            applyImp(c.A, c.rA, c.nx * dj, c.ny * dj, c.nz * dj, -1);
+            applyImp(c.B, c.rB, c.nx * dj, c.ny * dj, c.nz * dj, 1);
+            // friction
+            rv = relVel(c);
+            const vn2 = rv[0] * c.nx + rv[1] * c.ny + rv[2] * c.nz;
+            const vtx = rv[0] - c.nx * vn2, vty = rv[1] - c.ny * vn2, vtz = rv[2] - c.nz * vn2;
+            const vt = Math.hypot(vtx, vty, vtz);
+            if (vt < 1e-6) continue;
+            const ux = vtx / vt, uy = vty / vt, uz = vtz / vt;
+            const kt = effMass(c.A, c.rA, ux, uy, uz) + effMass(c.B, c.rB, ux, uy, uz);
+            if (kt <= 0) continue;
+            const jt = -vt / kt;
+            let ax = c.tx + ux * jt, ay = c.ty + uy * jt, az = c.tz + uz * jt;
+            const am = Math.hypot(ax, ay, az), lim = c.mu * c.jn;
+            if (am > lim) { const k = lim / am; ax *= k; ay *= k; az *= k; }
+            const px = ax - c.tx, py = ay - c.ty, pz = az - c.tz;
+            c.tx = ax; c.ty = ay; c.tz = az;
+            applyImp(c.A, c.rA, px, py, pz, -1);
+            applyImp(c.B, c.rB, px, py, pz, 1);
         }
     }
+    for (const c of C) if (c.type === 'floor') c.B.floorJ += c.jn;
+}
 
-    // --- orientation ---
+// positional cleanup only (never adds energy)
+function project(iters) {
+    for (let it = 0; it < iters; it++) {
+        const C = genContacts();
+        if (!C.length) break;
+        for (const c of C) {
+            const ia = c.A ? c.A.im : 0, ib = c.B ? c.B.im : 0, s = ia + ib;
+            if (s <= 0) continue;
+            const k = c.pen * 0.8 / s;
+            if (c.A) { c.A.x -= c.nx * k * ia; c.A.y -= c.ny * k * ia; c.A.z -= c.nz * k * ia; }
+            c.B.x += c.nx * k * ib; c.B.y += c.ny * k * ib; c.B.z += c.nz * k * ib;
+        }
+        if (planar) for (const b of bodies) b.z = restZ(b);
+    }
+}
+function settle(n) { for (const b of bodies) if (!b.held) b.im = 1 / b.m; project(n); }
+
+// =====================================================================
+//  STEP
+// =====================================================================
+function step(h) {
+    const g = PX_PER_G * S.gravity / 100;
+    const boost = S.shake / 100;
+    const ax = (gravX + shakeX * boost) * g;
+    const ay = (gravY + shakeY * boost) * g;
+    const az = (gravZ + shakeZ * boost) * g;
+    const aXY = Math.hypot(ax, ay);
+    const Np = Math.min(2 * g, Math.abs(az));   // planar: how hard toys press on the felt
+
     for (const b of bodies) {
+        b.px = b.x; b.py = b.y; b.pz = b.z; b.floorJ = 0;
+        if (b.held) {
+            const tz = planar ? restZ(b) : ext(b) + 1;   // realistic: lift it up against the glass
+            let dvx = (b.held.x - b.x) * CFG.DRAG_STIFFNESS, dvy = (b.held.y - b.y) * CFG.DRAG_STIFFNESS;
+            let dvz = (tz - b.z) * CFG.DRAG_STIFFNESS * 0.6;
+            const s = Math.hypot(dvx, dvy, dvz);
+            if (s > CFG.DRAG_MAX_SPEED) { const k = CFG.DRAG_MAX_SPEED / s; dvx *= k; dvy *= k; dvz *= k; }
+            b.vx = dvx; b.vy = dvy; b.vz = dvz;
+            b.wx *= Math.exp(-h * 4); b.wy *= Math.exp(-h * 4); b.wz *= Math.exp(-h * 4);
+            continue;
+        }
+        b.vx += ax * h; b.vy += ay * h;
+        if (planar) {
+            const sp = Math.hypot(b.vx, b.vy);
+            const stick = b.kind === 'coin' ? CFG.COIN_STATIC : CFG.ROLL_STICK;
+            const kin = b.kind === 'coin' ? CFG.COIN_KINETIC : CFG.ROLL_RESIST;
+            if (sp < 5 && aXY < stick * Np) { b.vx = 0; b.vy = 0; }
+            else if (sp > 0) { const d = Math.min(sp, kin * Np * h); b.vx -= b.vx / sp * d; b.vy -= b.vy / sp * d; }
+            b.wz *= Math.exp(-h * (b.kind === 'coin' ? 4 : 1.2));
+            b.vz = 0;
+        } else {
+            b.vz += az * h;
+            const damp = Math.exp(-h * 0.05);
+            b.vx *= damp; b.vy *= damp; b.vz *= damp;
+        }
+        const v = Math.hypot(b.vx, b.vy, b.vz);
+        if (v > CFG.MAX_SPEED) { const k = CFG.MAX_SPEED / v; b.vx *= k; b.vy *= k; b.vz *= k; }
+    }
+
+    const C = genContacts();
+    solve(C, h, Math.hypot(ax, ay, az));
+
+    // rolling resistance / spin loss on the felt (realistic)
+    if (!planar) {
+        for (const b of bodies) {
+            b.onFloor = b.floorJ > 0;
+            if (b.held || !b.onFloor) continue;
+            const N = b.floorJ * b.im / h;
+            if (b.kind === 'coin') { b.wz *= Math.exp(-h * 4); continue; }
+            const sp = Math.hypot(b.vx, b.vy);
+            if (sp < 4 && aXY < CFG.ROLL_STICK * N) { b.vx = b.vy = 0; b.wx = b.wy = 0; }
+            else if (sp > 0) {
+                const k = Math.max(0, 1 - CFG.ROLL_RESIST * N * h / sp);
+                b.vx *= k; b.vy *= k; b.wx *= k; b.wy *= k;
+            }
+            b.wz *= Math.exp(-h * 2);
+        }
+    } else for (const b of bodies) b.onFloor = true;
+
+    for (const b of bodies) {
+        b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h;
+        if (planar) b.z = restZ(b);
         const [w, x, y, z] = b.q, ox = b.wx, oy = b.wy, oz = b.wz;
         const nw = w + 0.5 * h * (-ox * x - oy * y - oz * z);
         const nx = x + 0.5 * h * (ox * w + oy * z - oz * y);
@@ -595,13 +745,19 @@ function step(h) {
         const nz = z + 0.5 * h * (oz * w + ox * y - oy * x);
         const l = Math.hypot(nw, nx, ny, nz) || 1;
         b.q = [nw / l, nx / l, ny / l, nz / l];
+        b.qx = b.x; b.qy = b.y; b.qz = b.z;
     }
-}
 
-function setPlanar(on) {
-    planar = on;
-    if (planar) bodies.forEach(b => { b.wx = 0; b.wy = 0; });
-    modeBtn.innerText = planar ? 'Planar' : 'Realistic';
+    project(3);
+
+    for (const b of bodies) {
+        if (b.held) { b.vx = (b.x - b.px) / h; b.vy = (b.y - b.py) / h; b.vz = (b.z - b.pz) / h; continue; }
+        const cx = b.x - b.qx, cy = b.y - b.qy, cz = b.z - b.qz, c = Math.hypot(cx, cy, cz);
+        if (c > 1e-4) {   // pushed against our motion: drop that part of the velocity
+            const ux = cx / c, uy = cy / c, uz = cz / c, along = b.vx * ux + b.vy * uy + b.vz * uz;
+            if (along < 0) { b.vx -= along * ux; b.vy -= along * uy; b.vz -= along * uz; }
+        }
+    }
 }
 
 // =====================================================================
@@ -622,9 +778,8 @@ const FS = `
 precision highp float;
 varying vec2 vUV;
 uniform float uMode, uPx, uSeed, uShadow;
-uniform vec3 uA, uB, uC, uTint, uFelt;
+uniform vec3 uA, uB, uC, uTint, uFelt, uL;   // uL: direction toward the light (it comes from "up")
 uniform mat3 uRot;  // world -> object
-const vec3 LDIR = vec3(-0.42, -0.58, -0.70);
 const vec3 D0 = vec3(0.0, 0.0, 1.0);   // view ray (into the screen)
 
 float hash13(vec3 p){ p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
@@ -637,10 +792,9 @@ float vnoise(vec3 p){
 float fbm(vec3 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 3; i++){ s += a * vnoise(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= 0.5; } return s; }
 
 vec3 env(vec3 r){
-    float up = clamp(-r.z, 0.0, 1.0);
-    vec3 room = mix(uFelt * 0.55, vec3(0.62, 0.66, 0.70), smoothstep(-0.15, 0.55, up));
-    room += vec3(0.10, 0.09, 0.08) * (0.5 - 0.5 * r.y);
-    float c = max(dot(r, LDIR), 0.0);
+    float c = max(dot(r, uL), 0.0);
+    float toward = 0.5 + 0.5 * dot(r, uL);
+    vec3 room = mix(uFelt * 0.5, vec3(0.62, 0.66, 0.70), smoothstep(0.15, 0.85, toward));
     return room + vec3(1.0, 0.97, 0.92) * (pow(c, 6.0) * 0.55 + pow(c, 90.0) * 2.2);
 }
 
@@ -683,8 +837,9 @@ vec3 shadeGlass(vec2 uv, vec3 n, float z){
         float a = 1.0 - exp(-s.a * dt * 18.0);
         acc += tr * a * s.rgb; tr *= 1.0 - a;
     }
-    vec2 dc = uv - vec2(0.30, 0.40);
-    float caus = exp(-dot(dc, dc) * 9.0) * 0.75;
+    // light focused by the glass lands on the side away from the light
+    vec2 dc = uv + uL.xy * 0.55;
+    float caus = exp(-dot(dc, dc) * 9.0) * 0.75 * clamp(-uL.z * 1.4, 0.25, 1.0);
     vec3 back = (uFelt * 0.8 + vec3(caus)) * uTint;
     back *= mix(1.0, 0.35, pow(1.0 - z, 2.0));
     return acc * mix(vec3(1.0), uTint, 0.5) + tr * back;
@@ -709,7 +864,7 @@ vec3 shadeCoin(vec2 uv, float rr){
     float h = coinH(p);
     float hx = (coinH(p + vec2(e, 0.0)) - coinH(p - vec2(e, 0.0))) / (2.0 * e);
     float hy = (coinH(p + vec2(0.0, e)) - coinH(p - vec2(0.0, e))) / (2.0 * e);
-    vec3 g = vec3(hx, hy, 0.0) * uRot;     // object -> world
+    vec3 g = vec3(hx, hy, 0.0) * uRot;
     vec3 n = normalize(vec3(-g.xy * 0.035, -1.0));
     float bev = smoothstep(0.9, 1.0, rr);
     n = normalize(n + vec3(uv / max(rr, 0.001) * bev * 1.6, 0.0));
@@ -717,8 +872,8 @@ vec3 shadeCoin(vec2 uv, float rr){
     float wear = fbm(vec3(p * 7.0, uSeed));
     vec3 metal = uA * (0.85 + 0.3 * wear);
     float ao = mix(0.7, 1.0, clamp(h, 0.0, 1.0));
-    vec3 col = metal * env(refl) * 1.05 * ao + metal * 0.12 * max(dot(n, LDIR), 0.0);
-    col += uB * pow(max(dot(refl, LDIR), 0.0), 120.0) * 1.4;
+    vec3 col = metal * env(refl) * 1.05 * ao + metal * 0.12 * max(dot(n, uL), 0.0);
+    col += uB * pow(max(dot(refl, uL), 0.0), 120.0) * 1.4;
     col *= 1.0 + sin(length(p) * 260.0) * 0.03;
     return col;
 }
@@ -743,8 +898,8 @@ void main(){
         vec3 ob = uRot * n;
         vec3 refl = reflect(D0, n);
         float F = 0.04 + 0.96 * pow(1.0 - z, 5.0);
-        float ndl = max(dot(n, LDIR), 0.0);
-        float spec = pow(max(dot(refl, LDIR), 0.0), 220.0) * 3.0 + pow(max(dot(refl, LDIR), 0.0), 25.0) * 0.12;
+        float ndl = max(dot(n, uL), 0.0);
+        float spec = pow(max(dot(refl, uL), 0.0), 220.0) * 3.0 + pow(max(dot(refl, uL), 0.0), 25.0) * 0.12;
         if (uMode > 3.5) {
             col = shadeGlass(uv, n, z);
         } else if (uMode < 1.5) {
@@ -762,7 +917,7 @@ void main(){
             vec3 fp = fract(cq) - 0.5 - (h - 0.5) * 0.4;
             float flake = step(h.z, 0.5) * (1.0 - smoothstep(0.16, 0.26, length(fp)));
             vec3 fn = normalize(n + ((h * 2.0 - 1.0) * uRot) * 0.8);
-            float glint = pow(max(dot(reflect(D0, fn), LDIR), 0.0), 24.0);
+            float glint = pow(max(dot(reflect(D0, fn), uL), 0.0), 24.0);
             col = base * (0.30 + 0.70 * ndl) + uC * flake * (0.22 + 3.5 * glint);
         } else {
             float w = fbm(ob * 2.0 + uSeed);
@@ -770,7 +925,7 @@ void main(){
             vec3 irid = 0.5 + 0.5 * cos(6.2831 * (vec3(0.0, 0.33, 0.67) + f * 1.3 + w * 0.9 + ndl * 0.3));
             vec3 base = mix(uA, uB, smoothstep(0.35, 0.7, w));
             base = mix(base, base * (0.6 + 0.7 * irid), 0.45);
-            col = base * (0.45 + 0.55 * ndl) + irid * pow(max(dot(refl, LDIR), 0.0), 8.0) * 0.2;
+            col = base * (0.45 + 0.55 * ndl) + irid * pow(max(dot(refl, uL), 0.0), 8.0) * 0.2;
         }
         col = col * (1.0 - F) + env(refl) * F + vec3(spec);
     }
@@ -795,7 +950,7 @@ let glOK = false, U = {};
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     const loc = gl.getAttribLocation(p, 'aPos');
     gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    for (const n of ['uCenter', 'uSize', 'uRes', 'uMode', 'uPx', 'uSeed', 'uShadow', 'uA', 'uB', 'uC', 'uTint', 'uFelt', 'uRot'])
+    for (const n of ['uCenter', 'uSize', 'uRes', 'uMode', 'uPx', 'uSeed', 'uShadow', 'uA', 'uB', 'uC', 'uTint', 'uFelt', 'uRot', 'uL'])
         U[n] = gl.getUniformLocation(p, n);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     glOK = true;
@@ -803,7 +958,6 @@ let glOK = false, U = {};
 
 function rotRowMajor(q) {
     const [w, x, y, z] = q;
-    // R (object->world) in row-major == R^T in GL's column-major
     return new Float32Array([
         1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
         2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
@@ -811,16 +965,25 @@ function rotRowMajor(q) {
     ]);
 }
 
-function renderToys() {
-    const order = bodies.slice().sort((a, b) =>
-        ((a.held ? 2 : 0) + (a.kind === 'coin' ? 0 : 1)) - ((b.held ? 2 : 0) + (b.kind === 'coin' ? 0 : 1)));
-    for (const b of bodies) b.lift += ((b.held ? 1 : 0) - b.lift) * 0.25;
+// Light falls from "up" (opposite to gravity), like rain. Smoothed so it doesn't flicker.
+let Lx = 0, Ly = 0, Lz = -1;
+function updateLight() {
+    let lx = -gravX, ly = -gravY, lz = -Math.max(0.35, gravZ);
+    const l = Math.hypot(lx, ly, lz); lx /= l; ly /= l; lz /= l;
+    Lx += (lx - Lx) * 0.15; Ly += (ly - Ly) * 0.15; Lz += (lz - Lz) * 0.15;
+    const m = Math.hypot(Lx, Ly, Lz); Lx /= m; Ly /= m; Lz /= m;
+}
 
+const scaleOf = b => 1 + 0.12 * Math.max(0, restZ(b) - b.z) / Math.max(1, D);
+
+function renderToys() {
+    // far (near the felt) first, closest to the glass last
+    const order = bodies.slice().sort((a, b) => (b.z - ext(b)) - (a.z - ext(a)));
     if (!glOK) {
         for (const b of order) {
             const c = b.look.a;
             fx.fillStyle = `rgb(${c.map(v => Math.round(v * 255)).join(',')})`;
-            fx.beginPath(); fx.arc(b.x, b.y, b.r, 0, Math.PI * 2); fx.fill();
+            fx.beginPath(); fx.arc(b.x, b.y, b.r * scaleOf(b), 0, Math.PI * 2); fx.fill();
         }
         return;
     }
@@ -828,21 +991,26 @@ function renderToys() {
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform2f(U.uRes, W, H);
     gl.uniform3fv(U.uFelt, FELT);
+    gl.uniform3f(U.uL, Lx, Ly, Lz);
 
+    // shadows on the felt: pushed "downhill" more the higher the toy floats
+    const kx = -Lx / Math.max(0.3, -Lz), ky = -Ly / Math.max(0.3, -Lz);
     gl.uniform1f(U.uMode, 0);
     for (const b of order) {
-        const s = 1 + 0.07 * b.lift;
         const coin = b.kind === 'coin';
-        const ox = (coin ? 0.05 : 0.12) * b.r + b.lift * 0.25 * b.r;
-        const oy = (coin ? 0.08 : 0.18) * b.r + b.lift * 0.35 * b.r;
+        const hgt = D - b.z;                      // center height above the felt
+        const lift = Math.max(0, restZ(b) - b.z);
+        let ox = kx * hgt, oy = ky * hgt;
+        const om = Math.hypot(ox, oy), maxO = 2.2 * b.r;
+        if (om > maxO) { ox *= maxO / om; oy *= maxO / om; }
         gl.uniform2f(U.uCenter, b.x + ox, b.y + oy);
-        gl.uniform1f(U.uSize, b.r * s * (coin ? 1.15 : 1.35));
+        gl.uniform1f(U.uSize, b.r * ((coin ? 1.12 : 1.3) + 0.6 * lift / Math.max(1, D)));
         const glass = b.look.mode === 4 || b.look.mode === 5;
-        gl.uniform1f(U.uShadow, (glass ? 0.32 : 0.5) * (1 - 0.3 * b.lift));
+        gl.uniform1f(U.uShadow, (glass ? 0.32 : 0.5) * (1 - 0.55 * Math.min(1, lift / Math.max(1, D))));
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     for (const b of order) {
-        const L = b.look, s = 1 + 0.07 * b.lift;
+        const L = b.look, s = scaleOf(b);
         gl.uniform1f(U.uMode, L.mode);
         gl.uniform2f(U.uCenter, b.x, b.y);
         gl.uniform1f(U.uSize, b.r * s);
@@ -886,7 +1054,6 @@ function drawParticles() {
 // =====================================================================
 const pointers = new Map();
 const DRAG_THRESHOLD = 14;
-
 function clampTarget(b, x, y) {
     return [Math.max(RAIL + b.r, Math.min(W - RAIL - b.r, x)), Math.max(RAIL + b.r, Math.min(H - RAIL - b.r, y))];
 }
@@ -895,14 +1062,18 @@ fxC.addEventListener('pointerdown', (e) => {
     ensureAudio();
     const x = e.clientX, y = e.clientY;
     let hit = null, best = Infinity;
-    for (const b of bodies) {
+    for (const b of bodies) {   // pick the one closest to the glass under the finger
         if (b.held) continue;
         const d = Math.hypot(b.x - x, b.y - y);
-        if (d < b.r * 1.2 + 6 && d / b.r < best) { best = d / b.r; hit = b; }
+        if (d < b.r * scaleOf(b) * 1.1 + 6) {
+            const key = b.z - ext(b);
+            if (key < best) { best = key; hit = b; }
+        }
     }
     if (hit) {
         const [tx, ty] = clampTarget(hit, x, y);
         hit.held = { x: tx, y: ty };
+        setInertia(hit);
         grabSound(hit);
     }
     pointers.set(e.pointerId, { body: hit, sx: x, sy: y, lx: x, ly: y, lt: performance.now(), vx: 0, vy: 0, moved: false });
@@ -923,6 +1094,7 @@ fxC.addEventListener('pointermove', (e) => {
     } else if (manualTiltMode) {
         gravX = Math.max(-1, Math.min(1, gravX + (x - st.lx) * 0.008));
         gravY = Math.max(-1, Math.min(1, gravY + (y - st.ly) * 0.008));
+        gravZ = Math.sqrt(Math.max(0.05, 1 - gravX * gravX - gravY * gravY));
     }
     st.lx = x; st.ly = y; st.lt = now;
 });
@@ -934,12 +1106,12 @@ function endPointer(e) {
     const b = st.body;
     if (b) {
         b.held = null;
+        setInertia(b);
         if (st.moved && performance.now() - st.lt < 80) {
             const s = Math.hypot(st.vx, st.vy), max = CFG.MAX_SPEED * 0.9;
             const k = s > max ? max / s : 1;
             b.vx = st.vx * k; b.vy = st.vy * k;
         }
-        if (b.kind === 'marble' && !planar) { b.wx = b.vy / b.r; b.wy = -b.vx / b.r; }
     } else if (!st.moved) {
         spawnFirework(e.clientX, e.clientY);
     }
@@ -948,8 +1120,28 @@ fxC.addEventListener('pointerup', endPointer);
 fxC.addEventListener('pointercancel', endPointer);
 
 // =====================================================================
-//  MAIN LOOP
+//  SETUP + MAIN LOOP
 // =====================================================================
+resize();
+window.addEventListener('resize', resize);
+applySize();
+for (let i = 0; i < bodies.length; i++) {   // scatter without overlaps
+    const b = bodies[i];
+    for (let tries = 0; tries < 400; tries++) {
+        b.x = RAIL + b.r + Math.random() * (W - 2 * RAIL - 2 * b.r);
+        b.y = RAIL + b.r + 60 + Math.random() * Math.max(1, H - 2 * RAIL - 2 * b.r - 60);
+        let ok = true;
+        for (let j = 0; j < i; j++) {
+            const o = bodies[j];
+            if (Math.hypot(o.x - b.x, o.y - b.y) < o.r + b.r + 4) { ok = false; break; }
+        }
+        if (ok) break;
+    }
+    b.z = restZ(b);
+}
+bodiesReady = true;
+setMode(planar);
+
 function drawGravityIndicator() {
     const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.16;
     bg.save(); bg.translate(cx, cy);
@@ -977,7 +1169,7 @@ function frame(now) {
     const n = Math.max(1, Math.min(8, Math.ceil(dt / STEP)));
     for (let i = 0; i < n; i++) step(dt / n);
     updateLoopSounds();
-
+    updateLight();
     bg.setTransform(1, 0, 0, 1, 0, 0);
     bg.drawImage(tableC, 0, 0);
     bg.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -990,11 +1182,33 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // =====================================================================
-//  BUTTONS
+//  MENU + BUTTONS
 // =====================================================================
-const modeBtn = document.getElementById('mode-btn');
-modeBtn.addEventListener('click', () => setPlanar(!planar));
-setPlanar(true);
+const menu = document.getElementById('menu');
+const sliders = {
+    size: v => `${v}%`, gravity: v => `${v}%`, shake: v => `${v}%`, depth: v => `${(v / 100).toFixed(1)}×`,
+};
+function refreshMenu() {
+    for (const k in sliders) {
+        document.getElementById('s-' + k).value = S[k];
+        document.getElementById('v-' + k).innerText = sliders[k](S[k]);
+    }
+    menu.querySelectorAll('.seg button').forEach(btn =>
+        btn.classList.toggle('on', (btn.dataset.mode === 'planar') === planar));
+}
+for (const k in sliders) {
+    document.getElementById('s-' + k).addEventListener('input', (e) => {
+        S[k] = Number(e.target.value);
+        if (k === 'size' || k === 'depth') { applySize(); settle(30); }
+        refreshMenu(); saveSettings();
+    });
+}
+menu.querySelectorAll('.seg button').forEach(btn => btn.addEventListener('click', () => {
+    setMode(btn.dataset.mode === 'planar'); refreshMenu(); saveSettings();
+}));
+document.getElementById('menu-btn').addEventListener('click', () => { menu.hidden = !menu.hidden; refreshMenu(); });
+document.getElementById('menu-close').addEventListener('click', () => { menu.hidden = true; });
+refreshMenu();
 
 const fsBtn = document.getElementById('fullscreen-btn');
 fsBtn.addEventListener('click', async () => {
@@ -1006,8 +1220,8 @@ fsBtn.addEventListener('click', async () => {
     if ('wakeLock' in navigator) await navigator.wakeLock.request('screen').catch(() => {});
 });
 
-// testing hook (harmless): window.__toy lets a test page poke the physics
-window.__toy = { bodies, setGrav: (x, y) => { gravX = x; gravY = y; }, setPlanar, step };
+// testing hook
+window.__toy = { bodies, S, setGrav: (x, y, z) => { gravX = x; gravY = y; gravZ = z; }, setMode, get D() { return D; } };
 }
 </script>
 </body>
