@@ -867,10 +867,13 @@ function coinPlanes(C, b) {
     group(C, start);
     // rim points that went down into the hole's tube
     start = C.length;
+    // Only points really below the felt AND right at the hole's wall count. (A coin resting on the felt
+    // sits a fraction of a pixel into it; counting that pulled the whole coin to the hole's center.)
     for (const p of pts) {
-        if (b.z + p[2] <= D) continue;
+        if (b.z + p[2] <= D + 1.5) continue;
         const px = b.x + p[0] - hole.x, py = b.y + p[1] - hole.y, rho = Math.hypot(px, py);
-        if (rho > hole.r - MARGIN && rho > 1e-6) addC(C, null, b, -px / rho, -py / rho, 0, null, p, rho - hole.r, MU.wall, 0.2, 'none');
+        if (rho > hole.r - MARGIN && rho < hole.r + 2 * b.t + 4 && rho > 1e-6)
+            addC(C, null, b, -px / rho, -py / rho, 0, null, p, rho - hole.r, MU.wall, 0.2, 'none');
     }
     group(C, start);
 }
@@ -897,7 +900,7 @@ function genContacts() {
                     const nx = dx / dist, ny = dy / dist, nz = dz / dist;
                     addC(C, null, b, nx, ny, nz, null, [-nx * r, -ny * r, -nz * r], r - dist, MU.lip, BOUNCE.felt, 'floor');
                 }
-                if (b.z > D && rho + r > hole.r - MARGIN)   // inside the hole's tube
+                if (b.z > D + 1.5 && rho + r > hole.r - MARGIN)   // inside the hole's tube
                     addC(C, null, b, -ux, -uy, 0, null, [ux * r, uy * r, 0], rho + r - hole.r, MU.wall, 0.2, 'none');
             }
             if (b.z - r < MARGIN) addC(C, null, b, 0, 0, 1, null, [0, 0, -r], r - b.z, MU.glass, BOUNCE.glass, 'lid');
