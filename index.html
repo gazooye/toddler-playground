@@ -82,7 +82,8 @@
     <label class="row"><span>Shake strength <b id="v-shake"></b></span><input id="s-shake" type="range" min="0" max="400" step="10"></label>
     <label class="row"><span>Box depth <b id="v-depth"></b></span><input id="s-depth" type="range" min="110" max="400" step="10"></label>
     <label class="row"><span>Hole size <b id="v-hole"></b></span><input id="s-hole" type="range" min="0" max="120" step="4"></label>
-    <div class="note">Box depth is in marble widths and only matters in Realistic 3D. Hole size is a share of a coin's width. Hold a finger on the empty felt to bring back toys that fell in.</div>
+    <div class="row"><span>Rendering <b id="v-res"></b></span></div>
+    <div class="note">Rendering adjusts itself to keep the motion smooth. Box depth is in marble widths and only matters in Realistic 3D. Hole size is a share of a coin's width. Hold a finger on the empty felt to bring back toys that fell in.</div>
     <button id="fs-toggle" class="btn">Full screen</button>
     <button id="menu-close" class="btn">Done</button>
 </div>
@@ -211,6 +212,54 @@ function drawHole(ctx) {
     }
 }
 
+// =====================================================================
+//  ADAPTIVE RESOLUTION
+//  The 3D toys (WebGL) are the expensive part. Their pixel density follows the frame rate:
+//  dropped frames -> render fewer pixels; smooth for a while -> try more. Aims for the
+//  screen's own refresh rate (60, 90, 120 Hz...), never above the device's real resolution.
+// =====================================================================
+const RES = {
+    scale: Math.min(2, window.devicePixelRatio || 1),   // pixels per CSS px for the WebGL canvas
+    min: 0.5,
+    max: Math.min(3, window.devicePixelRatio || 1),
+    applied: 0,
+    interval: 1000 / 60,      // best frame time the screen allows, learned as we go
+    frames: 0, slow: 0, winStart: 0, winMin: Infinity,
+    holdUp: 0, ceiling: Infinity,
+};
+let bgDirty = true;
+
+function applyRenderScale(force) {
+    if (!force && Math.abs(RES.scale - RES.applied) / RES.applied < 0.02) return;
+    RES.applied = RES.scale;
+    glC.width = Math.max(1, Math.round(W * RES.scale));
+    glC.height = Math.max(1, Math.round(H * RES.scale));
+    const v = document.getElementById('v-res');
+    if (v) v.innerText = `${Math.round(1000 / RES.interval)} fps target · ${RES.scale.toFixed(2)}×`;
+}
+
+function adaptResolution(dtMs, now) {
+    if (dtMs <= 0 || dtMs > 250 || document.hidden) { RES.winStart = now; RES.frames = RES.slow = 0; return; }
+    RES.frames++;
+    RES.winMin = Math.min(RES.winMin, dtMs);
+    if (dtMs > RES.interval * 1.5) RES.slow++;
+    if (now - RES.winStart < 500) return;
+    // refresh rate: the fastest frames we ever see (slowly forgotten in case the screen slows down)
+    RES.interval = Math.min(RES.interval * 1.02, Math.max(1000 / 165, RES.winMin));
+    const slowFrac = RES.slow / RES.frames;
+    if (slowFrac > 0.08 && RES.scale > RES.min) {
+        RES.ceiling = RES.scale * 0.97;                       // remember what was too much
+        RES.scale = Math.max(RES.min, RES.scale * 0.85);
+        RES.holdUp = now + 3000;
+    } else if (slowFrac === 0 && now > RES.holdUp) {
+        RES.ceiling *= 1.01;                                  // slowly allow another try later
+        const next = Math.min(RES.max, RES.scale * 1.07, RES.ceiling);
+        if (next > RES.scale * 1.01) { RES.scale = next; RES.holdUp = now + 1000; }
+    }
+    applyRenderScale(false);
+    RES.winStart = now; RES.frames = RES.slow = 0; RES.winMin = Infinity;
+}
+
 function resize() {
     const vv = window.visualViewport;
     W = Math.round(vv ? vv.width : innerWidth); H = Math.round(vv ? vv.height : innerHeight);
@@ -219,6 +268,8 @@ function resize() {
         c.width = Math.round(W * DPR); c.height = Math.round(H * DPR);
         c.style.width = W + 'px'; c.style.height = H + 'px';
     }
+    applyRenderScale(true);
+    bgDirty = true;
     placeHole();
     bg.setTransform(DPR, 0, 0, DPR, 0, 0);
     fx.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -626,6 +677,7 @@ function flattenCoin(b) {
 function applySize() {
     const R = BASE_R * S.size / 100;
     hole.r = S.hole > 0 ? R * 1.4 * S.hole / 100 : 0;   // relative to a coin's radius
+    bgDirty = true;
     placeHole();
     for (const b of [...bodies, ...fallen]) {
         b.r = R * b.rel;
@@ -1520,7 +1572,7 @@ function drawToy(b, x, y, s, sink, self) {
         gl.uniform1f(U.uSelf, self);
         gl.uniform4f(U.uSelfPos, x, y, b.z, b.r);
         gl.uniform1f(U.uSelfT, b.t);
-        gl.uniform1f(U.uPx, b.r * s * DPR);
+        gl.uniform1f(U.uPx, b.r * s * RES.applied);
         gl.uniform1f(U.uSeed, b.seed);
         gl.uniform3fv(U.uA, L.a); gl.uniform3fv(U.uB, L.b || L.a); gl.uniform3fv(U.uC, L.c || L.a);
         gl.uniform3fv(U.uTint, L.tint || [1, 1, 1]);
@@ -1607,6 +1659,7 @@ fxC.addEventListener('pointermove', (e) => {
     st.vy = st.vy * 0.5 + ((y - st.ly) / dt) * 0.5;
     if (st.hole) {
         const m = RAIL + hole.r + 4;
+        bgDirty = true;
         hole.x = Math.max(m, Math.min(W - m, x + st.hole.dx));
         hole.y = Math.max(m, Math.min(H - m, y + st.hole.dy));
         for (const b of bodies) b.asleep = false;   // anything now over the hole should notice
@@ -1704,6 +1757,7 @@ function drawGravityIndicator() {
 let lastT = performance.now();
 const STEP = 1 / 240;
 function frame(now) {
+    adaptResolution(now - lastT, now);
     const dt = Math.min(1 / 30, Math.max(0, (now - lastT) / 1000));
     lastT = now;
     consumeShake();
@@ -1711,10 +1765,13 @@ function frame(now) {
     for (let i = 0; i < n; i++) step(dt / n);
     updateLoopSounds();
     updateLight();
-    bg.setTransform(1, 0, 0, 1, 0, 0);
-    bg.drawImage(tableC, 0, 0);
-    bg.setTransform(DPR, 0, 0, DPR, 0, 0);
-    drawHole(bg);
+    if (bgDirty) {
+        bgDirty = false;
+        bg.setTransform(1, 0, 0, 1, 0, 0);
+        bg.drawImage(tableC, 0, 0);
+        bg.setTransform(DPR, 0, 0, DPR, 0, 0);
+        drawHole(bg);
+    }
     fx.clearRect(0, 0, W, H);
     renderToys();
     drawHoldRings(now);
@@ -1786,7 +1843,7 @@ fsBtn.addEventListener('click', async () => {
 });
 
 // testing hook
-window.__toy = { get grav() { return [gravX, gravY, gravZ]; }, get motion() { return motionState; }, bodies, fallen, hole, S, setGrav: (x, y, z) => { gravX = x; gravY = y; gravZ = z; }, setMode, get D() { return D; } };
+window.__toy = { RES, get grav() { return [gravX, gravY, gravZ]; }, get motion() { return motionState; }, bodies, fallen, hole, S, setGrav: (x, y, z) => { gravX = x; gravY = y; gravZ = z; }, setMode, get D() { return D; } };
 }
 </script>
 </body>
