@@ -4,6 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>Toddler Playground</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="48x48" href="icons/favicon-48.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="theme-color" content="#123b28">
 <style>
     * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
     html, body {
@@ -132,7 +136,7 @@
 for (const ev of ['contextmenu', 'selectstart', 'dragstart']) window.addEventListener(ev, (e) => e.preventDefault());
 
 // Bump with every change, so the settings menu shows which version the device is really running.
-const APP_VERSION = 'v26';
+const APP_VERSION = 'v27';
 const APP_DATE = '2026-12-16';
 const DEFAULTS = { mode: 'real', size: 100, gravity: 25, shake: 220, depth: 220, hole: 88, holeX: 0.5, holeY: 0.2, feltGrip: 40, toyGrip: 150, coinGrip: 27, wallBounce: 50, flipX: false, flipY: false, autoFold: true };
 let S = { ...DEFAULTS };

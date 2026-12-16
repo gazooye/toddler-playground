@@ -2,7 +2,7 @@
 
 A single-file web toy (`index.html`) for a 1-year-old: a phone-sized "box" of marbles and coins on green felt that reacts to tilting and shaking the phone. Goal: calm, tactile, short sessions — not a screen-time hook.
 
-Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v26**. The version shows at the bottom of the ⚙ menu (`APP_VERSION` / `APP_DATE` near the top of the script): **bump them with every change** so it's easy to check which build a device is running.
+Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v27**. The version shows at the bottom of the ⚙ menu (`APP_VERSION` / `APP_DATE` near the top of the script): **bump them with every change** so it's easy to check which build a device is running.
 
 ## Hosting
 
@@ -74,3 +74,6 @@ Headless Chrome via Playwright with SwiftShader WebGL (`--use-gl=angle --use-ang
 - **Border bounce** slider (`S.wallBounce`, 0-100 → `BOUNCE.wall`).
 - **Menu**: sliders paired two per row.
 - **Keyboard Lock**: in full screen, Esc is captured (`navigator.keyboard.lock(['Escape'])`): leaving takes holding Esc. Edge swipes on ChromeOS can't be blocked by a web page (only managed kiosk mode does that).
+
+## v27
+- App icon: the orange/yellow cat's eye marble on felt, rendered by the game's own shader (120 glass steps instead of 24, light from the upper left). Files in icons/ (512, 192, apple-touch 180, favicon 48); manifest.webmanifest (display: fullscreen, maskable 512: the marble sits inside the safe zone). Render scripts were in /home/claude/icon/ (render3.py + hq.html).
