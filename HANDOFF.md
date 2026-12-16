@@ -2,7 +2,7 @@
 
 A single-file web toy (`index.html`) for a 1-year-old: a phone-sized "box" of marbles and coins on green felt that reacts to tilting and shaking the phone. Goal: calm, tactile, short sessions — not a screen-time hook.
 
-Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v24**. The version shows at the bottom of the ⚙ menu (`APP_VERSION` / `APP_DATE` near the top of the script): **bump them with every change** so it's easy to check which build a device is running.
+Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v25**. The version shows at the bottom of the ⚙ menu (`APP_VERSION` / `APP_DATE` near the top of the script): **bump them with every change** so it's easy to check which build a device is running.
 
 ## Hosting
 
@@ -41,7 +41,7 @@ Everything lives in **one self-contained `index.html`** (no build, no libraries)
 
 **Sound** (Web Audio, all soft/low-passed): marble/coin/cushion knocks, felt drop thud, glass tap, rolling rumble + coin slide hush (continuous, speed-driven), falling whistle + distant bump, pop-back bloop, fireworks. Voice limiter. Light haptics.
 
-**Menu (⚙, saved in localStorage `toddlerPlayground.v10`)**: Mode, Size (100% = 2× the original), Gravity (default 25%), Shake strength (220%), Box depth (2.2 marble widths), Hole size, Felt grip (40), Marble grip (150), Rendering readout, Full screen toggle.
+**Menu (⚙, saved in localStorage `toddlerPlayground.v10`; drag it by its title bar)**: Mode, Size (100% = 2× the original), Gravity (default 25%), Shake strength (220%), Box depth (2.2 marble widths), Hole size, Felt grip (40, 0 = frictionless), Coin grip (27 → coin/felt friction 0.27, 0 = ice), Marble grip (150), Tilt direction flips (← → / ↑ ↓), Rendering readout, Full screen toggle.
 
 **Viewport**: canvases sized to `visualViewport` in px (not `100vh`, which hid the bottom under Chrome's toolbar).
 
@@ -61,3 +61,8 @@ Headless Chrome via Playwright with SwiftShader WebGL (`--use-gl=angle --use-ang
 - PWA manifest (`display: fullscreen`, `orientation: portrait`) for home-screen install.
 - Auto fade-out after N minutes to keep sessions short.
 - iPad motion permission still unverified on a real device.
+
+## v25 additions
+- **Two-finger bubble**: two touches on the empty felt make a circle whose diameter is the line between the fingers (`bubble`, `updateBubble`, `inBubble`). Toys whose center is inside float weightless (no gravity/shake/felt, drift up to mid-box), bounce springily off the edge (`BUBBLE_BOUNCE` 0.95, contact type `bubble`). Lifting either finger pops it. Overfilling it (squeezing smaller than the toys can fit) leaves some poking through the edge.
+- **Long-press menu** (Save image / Inspect) blocked: `contextmenu`, `selectstart`, `dragstart` prevented.
+- **Convertible fold detection** (non-iOS): z averaged over ~1 s; sustained gravity pointing out of the screen (< -5 m/s², hysteresis back above 3) = folded back into tablet mode → up/down and depth reversed. No web API exposes the hinge state. Manual `S.flipX` / `S.flipY` apply on top.

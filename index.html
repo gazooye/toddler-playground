@@ -45,6 +45,12 @@
     #menu b { font-weight: 600; color: #ffe8a3; }
     #menu input[type=range] { width: 100%; height: 32px; accent-color: #ffd36b; }
     #menu .note { font-size: 12px; opacity: 0.7; margin-top: -8px; }
+    #menu-handle {
+        margin: -16px -16px 0; padding: 12px 16px; border-radius: 18px 18px 0 0; cursor: grab;
+        background: rgba(255,255,255,0.07); font: 600 15px system-ui, sans-serif; touch-action: none;
+        display: flex; justify-content: space-between; align-items: baseline;
+    }
+    #menu-handle span { font-weight: 400; font-size: 12px; opacity: 0.6; }
     #menu .version { font: 12px monospace; text-align: center; opacity: 0.6; margin-top: -4px; }
     .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
     .seg button {
@@ -71,6 +77,7 @@
 </div>
 
 <div id="menu" hidden>
+    <div id="menu-handle">⠿ Settings <span>drag to move</span></div>
     <div class="row">
         <span>Mode</span>
         <div class="seg">
@@ -83,10 +90,18 @@
     <label class="row"><span>Shake strength <b id="v-shake"></b></span><input id="s-shake" type="range" min="0" max="400" step="10"></label>
     <label class="row"><span>Box depth <b id="v-depth"></b></span><input id="s-depth" type="range" min="110" max="400" step="10"></label>
     <label class="row"><span>Hole size <b id="v-hole"></b></span><input id="s-hole" type="range" min="0" max="120" step="4"></label>
-    <label class="row"><span>Felt grip <b id="v-feltGrip"></b></span><input id="s-feltGrip" type="range" min="5" max="120" step="5"></label>
+    <label class="row"><span>Felt grip <b id="v-feltGrip"></b></span><input id="s-feltGrip" type="range" min="0" max="120" step="5"></label>
+    <label class="row"><span>Coin grip <b id="v-coinGrip"></b></span><input id="s-coinGrip" type="range" min="0" max="100" step="5"></label>
     <label class="row"><span>Marble grip <b id="v-toyGrip"></b></span><input id="s-toyGrip" type="range" min="0" max="300" step="10"></label>
     <div class="row"><span>Rendering <b id="v-res"></b></span></div>
-    <div class="note">Rendering adjusts itself to keep the motion smooth. Box depth is in marble widths and only matters in Realistic 3D. Hole size is a share of a coin's width. Hold a finger on the empty felt to bring back toys that fell in. Felt grip: how soon marbles roll to a stop on the felt (low = they keep creeping). Marble grip: how quickly marbles resting on each other stop turning.</div>
+    <div class="row">
+        <span>Tilt direction <b id="v-axes"></b></span>
+        <div class="seg">
+            <button id="flip-x">Flip ← →</button>
+            <button id="flip-y">Flip ↑ ↓</button>
+        </div>
+    </div>
+    <div class="note">Rendering adjusts itself to keep the motion smooth. Box depth is in marble widths and only matters in Realistic 3D. Hole size is a share of a coin's width. Hold a finger on the empty felt to bring back toys that fell in. Felt grip: how soon marbles roll to a stop on the felt (0 = they never stop). Coin grip: how much tilt coins need before they slide (0 = like ice). Marble grip: how quickly marbles resting on each other stop turning.</div>
     <button id="fs-toggle" class="btn">Full screen</button>
     <button id="menu-close" class="btn">Done</button>
     <div id="app-version" class="version"></div>
@@ -97,10 +112,13 @@
 // =====================================================================
 //  SETTINGS (menu) + TUNING
 // =====================================================================
+// Long-press (Chromebook / Android touch) would open "Save image / Inspect": not in a toddler toy.
+for (const ev of ['contextmenu', 'selectstart', 'dragstart']) window.addEventListener(ev, (e) => e.preventDefault());
+
 // Bump with every change, so the settings menu shows which version the device is really running.
-const APP_VERSION = 'v24';
+const APP_VERSION = 'v25';
 const APP_DATE = '2026-12-16';
-const DEFAULTS = { mode: 'real', size: 100, gravity: 25, shake: 220, depth: 220, hole: 88, holeX: 0.5, holeY: 0.2, feltGrip: 40, toyGrip: 150 };
+const DEFAULTS = { mode: 'real', size: 100, gravity: 25, shake: 220, depth: 220, hole: 88, holeX: 0.5, holeY: 0.2, feltGrip: 40, toyGrip: 150, coinGrip: 27, flipX: false, flipY: false };
 let S = { ...DEFAULTS };
 try {
     const saved = localStorage.getItem('toddlerPlayground.v10');
@@ -118,8 +136,8 @@ const CFG = {
     GRAVITY_FOLLOW: 0.06,   // how fast the tilt estimate follows the sensor
     MAX_SPEED: 3200,        // px/s
     // felt rolling resistance and marble-on-marble rolling friction are menu settings: S.feltGrip, S.toyGrip
-    COIN_STATIC: 0.30,      // planar mode: tilt (g) needed to start a coin sliding
-    COIN_KINETIC: 0.22,     // planar mode: coin sliding friction
+    // coin sliding friction on the felt is a menu setting: S.coinGrip
+    BUBBLE_BOUNCE: 0.95,    // two-finger bubble: how springy its edge is
     DRAG_STIFFNESS: 28,
     ROLL_GRAB: 0.45,        // grab a marble further than this from its middle (share of radius) to roll it instead of lifting
     DRAG_MAX_SPEED: 2600,
@@ -445,6 +463,18 @@ function popSound(b) {   // a rising "bloop" with a little sparkle on top
     buzz(18);
 }
 
+function bubbleBoop(b, speed) {   // a soft, round "boop" off the bubble's edge
+    const s = Math.min(1, speed / 1400);
+    if (!actx || s < 0.05) return;
+    const f = (b.kind === 'coin' ? 880 : 560) * jitter();
+    softTone([[f, 1], [f * 1.5, 0.25]], 0.03 + 0.12 * s, 0.12, 1500, 0.01, 1.15);
+}
+
+function bubbleSound(open) {   // a shimmery rise when it opens, a gentle fall when it pops
+    const f = 420 * jitter();
+    softTone([[f, 1], [f * 1.5, 0.4], [f * 2, 0.2]], 0.12, 0.3, 2200, 0.03, open ? 1.6 : 0.6);
+}
+
 function grabSound(b) {
     const f = (b.kind === 'coin' ? 420 : 330) * jitter();
     softTone([[f, 1], [f * 2, 0.15]], 0.16, 0.12, 1400, 0.01, 1.5);
@@ -500,6 +530,12 @@ function toScreen(gx, gy) {
 // gravity "into" the screen, which Android reports as +z.
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 let axisSign = 0, zAvg = 0, zCount = 0;
+// Convertible laptops folded back into tablet mode can report motion from the keyboard half,
+// which is upside down: up/down and depth come out reversed (left/right doesn't). No web API tells
+// us the hinge state, so we watch the data: lying screen-up, gravity should point "into" the screen.
+// If it keeps pointing out of it, treat the device as folded and turn up/down + depth around.
+// (The Flip buttons in settings override this by hand.)
+let folded = false;
 
 function handleDeviceMotion(e) {
     const acc = e.accelerationIncludingGravity;
@@ -507,13 +543,21 @@ function handleDeviceMotion(e) {
     const G = 9.81;
     sensorsActive = true; manualTiltMode = false; motionState = 'on';
     const rz = acc.z === null || acc.z === undefined ? 0 : acc.z;
-    if (!axisSign) {
-        zAvg = zAvg * 0.9 + rz * 0.1; zCount++;
-        if (zCount > 20 && Math.abs(zAvg) > 4.5) { axisSign = Math.sign(zAvg); baseInit = false; }
+    zAvg = zAvg * 0.97 + rz * 0.03; zCount++;
+    if (IS_IOS) {
+        // iPhone/iPad: every axis has the opposite sign; confirm once from the data
+        if (!axisSign && zCount > 20 && Math.abs(zAvg) > 4.5) { axisSign = Math.sign(zAvg); baseInit = false; }
+    } else if (zCount > 30) {
+        // others: keep checking, with hysteresis, so folding/unfolding later is followed too
+        const f = folded ? zAvg < 3 : zAvg < -5;
+        if (f !== folded) { folded = f; baseInit = false; refreshAxes(); }
     }
-    const sg = axisSign || (IS_IOS ? -1 : 1);
-    const [sx, sy] = toScreen(-sg * acc.x / G, sg * acc.y / G);
-    const sz = (acc.z === null || acc.z === undefined ? G : sg * acc.z) / G;
+    const sg = IS_IOS ? (axisSign || -1) : 1;
+    const fy = folded ? -1 : 1;                          // folded: up/down and depth turned around
+    let [sx, sy] = toScreen(-sg * acc.x / G, sg * fy * acc.y / G);
+    if (S.flipX) sx = -sx;
+    if (S.flipY) sy = -sy;
+    const sz = (acc.z === null || acc.z === undefined ? G : sg * fy * acc.z) / G;
     if (!baseInit) { baseX = sx; baseY = sy; baseZ = sz; baseInit = true; }
     const F = CFG.GRAVITY_FOLLOW;
     baseX += (sx - baseX) * F; baseY += (sy - baseY) * F; baseZ += (sz - baseZ) * F;
@@ -870,7 +914,7 @@ function coinPlanes(C, b) {
         [-1, 0, 0, p => b.x + p[0] - (W - RAIL), MU.wall, BOUNCE.wall, 'wall'],
         [0, 1, 0, p => RAIL - (b.y + p[1]), MU.wall, BOUNCE.wall, 'wall'],
         [0, -1, 0, p => b.y + p[1] - (H - RAIL), MU.wall, BOUNCE.wall, 'wall'],
-        [0, 0, -1, p => b.z + p[2] - D, MU.coinFelt, BOUNCE.felt, 'floor'],
+        [0, 0, -1, p => b.z + p[2] - D, S.coinGrip / 100, BOUNCE.felt, 'floor'],
         [0, 0, 1, p => -(b.z + p[2]), MU.glass, BOUNCE.glass, 'lid'],
     ];
     for (const [nx, ny, nz, penOf, mu, e, type] of planes) {
@@ -911,6 +955,11 @@ function coinPlanes(C, b) {
 function genContacts() {
     const C = [];
     for (const b of bodies) {
+        if (inBubble(b)) {   // the bubble's edge holds it in (and bounces it back, springily)
+            const dx = b.x - bubble.x, dy = b.y - bubble.y, d = Math.hypot(dx, dy);
+            if (d + b.r > bubble.r - MARGIN && d > 1e-6)
+                addC(C, null, b, -dx / d, -dy / d, 0, null, [dx / d * b.r, dy / d * b.r, 0], d + b.r - bubble.r, 0, CFG.BUBBLE_BOUNCE, 'bubble');
+        }
         if (b.kind === 'coin' && !planar) { coinPlanes(C, b); continue; }
         const r = b.r;
         if (b.x - r < RAIL + MARGIN) addC(C, null, b, 1, 0, 0, null, [-r, 0, 0], RAIL - (b.x - r), MU.wall, BOUNCE.wall, 'wall');
@@ -992,6 +1041,7 @@ function playContactSound(c, speed) {
     else if (c.type === 'wall') cushionSound(c.B, speed);
     else if (c.type === 'floor') feltDropSound(c.B, speed);
     else if (c.type === 'lid') glassTapSound(c.B, speed);
+    else if (c.type === 'bubble') bubbleBoop(c.B, speed);
 }
 
 // Rolling + twisting friction at a contact (Marble grip setting). Solved together with sliding friction,
@@ -1108,6 +1158,18 @@ function settle(n) { for (const b of bodies) if (!(b.held && b.kind !== 'coin'))
 // =====================================================================
 //  STEP
 // =====================================================================
+// Two fingers on the empty felt make a bubble: a circle whose diameter is the line between them.
+// Toys inside it float weightless and bounce off its edge; it follows the fingers; lifting one ends it.
+let bubble = null;   // { a, b: pointer ids, x, y, r }
+function updateBubble() {
+    if (!bubble) return;
+    const A = pointers.get(bubble.a), B = pointers.get(bubble.b);
+    if (!A || !B) { bubble = null; return; }
+    bubble.x = (A.lx + B.lx) / 2; bubble.y = (A.ly + B.ly) / 2;
+    bubble.r = Math.hypot(A.lx - B.lx, A.ly - B.ly) / 2;
+}
+const inBubble = b => !!bubble && !b.held && b.r < bubble.r * 0.95 && Math.hypot(b.x - bubble.x, b.y - bubble.y) < bubble.r;
+
 let stepH = 1 / 240;
 function step(h) {
     stepH = h;
@@ -1185,11 +1247,17 @@ function step(h) {
             b.wx *= Math.exp(-h * 4); b.wy *= Math.exp(-h * 4); b.wz *= Math.exp(-h * 4);
             continue;
         }
+        if (inBubble(b)) {
+            b.asleep = false; b.slow = 0;
+            if (!planar) b.vz += ((D / 2 - b.z) * 6 - b.vz * 1.5) * h;   // floats up off the felt, hovering mid-box
+            else b.vz = 0;
+            continue;
+        }
         b.vx += ax * h; b.vy += ay * h;
         if (planar) {
             const sp = Math.hypot(b.vx, b.vy);
-            const stick = b.kind === 'coin' ? CFG.COIN_STATIC : S.feltGrip / 1000 * 1.25;
-            const kin = b.kind === 'coin' ? CFG.COIN_KINETIC : S.feltGrip / 1000;
+            const stick = b.kind === 'coin' ? S.coinGrip / 100 * 1.1 : S.feltGrip / 1000 * 1.25;
+            const kin = b.kind === 'coin' ? S.coinGrip / 100 * 0.8 : S.feltGrip / 1000;
             if (sp < 5 && aXY < stick * Np) { b.vx = 0; b.vy = 0; }
             else if (sp > 0) { const d = Math.min(sp, kin * Np * h); b.vx -= b.vx / sp * d; b.vy -= b.vy / sp * d; }
             b.wz *= Math.exp(-h * (b.kind === 'coin' ? 4 : 1.2));
@@ -1837,6 +1905,18 @@ fxC.addEventListener('pointerdown', (e) => {
     const onHole = !hit && hole.r > 0 && Math.hypot(x - hole.x, y - hole.y) < hole.r + 12;
     pointers.set(e.pointerId, { body: hit, hole: onHole ? { dx: hole.x - x, dy: hole.y - y } : null,
         sx: x, sy: y, lx: x, ly: y, lt: performance.now(), down: performance.now(), vx: 0, vy: 0, moved: false, pops: 0 });
+    // a second finger on the empty felt while another is there: start a bubble between them
+    if (!hit && !onHole && !bubble) {
+        for (const [id, o] of pointers) {
+            if (id === e.pointerId || o.body || o.hole || o.bubble) continue;
+            const st = pointers.get(e.pointerId);
+            o.bubble = st.bubble = true;
+            bubble = { a: id, b: e.pointerId, x: 0, y: 0, r: 0 };
+            updateBubble();
+            bubbleSound(true);
+            break;
+        }
+    }
     try { fxC.setPointerCapture(e.pointerId); } catch (err) {}
 });
 
@@ -1872,6 +1952,10 @@ function endPointer(e) {
     if (!st) return;
     pointers.delete(e.pointerId);
     if (st.hole) { S.holeX = hole.x / W; S.holeY = hole.y / H; saveSettings(); return; }
+    if (st.bubble) {   // lifting either finger pops the bubble: the toys fall again
+        if (bubble && (bubble.a === e.pointerId || bubble.b === e.pointerId)) { bubble = null; bubbleSound(false); }
+        return;
+    }
     const b = st.body;
     if (b && b.held) {
         const rolled = b.held.roll;
@@ -1888,11 +1972,23 @@ function endPointer(e) {
     }
 }
 
+function drawBubble() {
+    if (!bubble || bubble.r < 4) return;
+    const { x, y, r } = bubble;
+    const g = fx.createRadialGradient(x - r * 0.3, y - r * 0.35, r * 0.05, x, y, r);
+    g.addColorStop(0, 'rgba(255,255,255,0.10)'); g.addColorStop(0.75, 'rgba(180,220,255,0.06)'); g.addColorStop(1, 'rgba(200,235,255,0.22)');
+    fx.fillStyle = g; fx.beginPath(); fx.arc(x, y, r, 0, Math.PI * 2); fx.fill();
+    fx.strokeStyle = 'rgba(220,240,255,0.65)'; fx.lineWidth = 3;
+    fx.beginPath(); fx.arc(x, y, r, 0, Math.PI * 2); fx.stroke();
+    fx.strokeStyle = 'rgba(255,255,255,0.5)'; fx.lineWidth = 4; fx.lineCap = 'round';   // a glint, like on a soap bubble
+    fx.beginPath(); fx.arc(x, y, r * 0.82, Math.PI * 1.12, Math.PI * 1.38); fx.stroke();
+}
+
 // Holding a finger still on the empty felt: a ring fills up, then a fallen toy pops out there
 const POP_HOLD = 0.6, POP_REPEAT = 0.45;
 function drawHoldRings(now) {
     for (const st of pointers.values()) {
-        if (st.body || st.hole || st.moved) continue;
+        if (st.body || st.hole || st.bubble || st.moved) continue;
         const held = (now - st.down) / 1000;
         const due = POP_HOLD + st.pops * POP_REPEAT;
         if (held >= due) { if (popBack(st.lx, st.ly)) st.pops++; else st.down = now; continue; }
@@ -1954,6 +2050,7 @@ function frame(now) {
     const dt = Math.min(1 / 30, Math.max(0, (now - lastT) / 1000));
     lastT = now;
     consumeShake();
+    updateBubble();
     const n = Math.max(1, Math.min(8, Math.ceil(dt / STEP)));
     for (let i = 0; i < n; i++) step(dt / n);
     updateLoopSounds();
@@ -1968,6 +2065,7 @@ function frame(now) {
     fx.clearRect(0, 0, W, H);
     renderToys();
     drawHoldRings(now);
+    drawBubble();
     drawParticles();
     requestAnimationFrame(frame);
 }
@@ -1977,9 +2075,30 @@ requestAnimationFrame(frame);
 //  MENU + BUTTONS
 // =====================================================================
 const menu = document.getElementById('menu');
+// drag the panel by its title bar
+{
+    const handle = document.getElementById('menu-handle');
+    let drag = null;
+    handle.addEventListener('pointerdown', (e) => {
+        const r = menu.getBoundingClientRect();
+        drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, id: e.pointerId };
+        handle.setPointerCapture(e.pointerId); e.preventDefault();
+    });
+    handle.addEventListener('pointermove', (e) => {
+        if (!drag || e.pointerId !== drag.id) return;
+        const r = menu.getBoundingClientRect();
+        const x = Math.max(0, Math.min(innerWidth - r.width, e.clientX - drag.dx));
+        const y = Math.max(0, Math.min(innerHeight - 60, e.clientY - drag.dy));
+        Object.assign(menu.style, { left: x + 'px', top: y + 'px', right: 'auto' });
+    });
+    const end = () => { drag = null; };
+    handle.addEventListener('pointerup', end); handle.addEventListener('pointercancel', end);
+}
+
 const sliders = {
     size: v => `${v}%`, gravity: v => `${v}%`, shake: v => `${v}%`, depth: v => `${(v / 100).toFixed(1)}×`, hole: v => v === 0 ? 'Off' : `${v}%`,
-    feltGrip: v => v < 20 ? `${v} · slick` : v > 70 ? `${v} · sticky` : `${v}`,
+    feltGrip: v => v === 0 ? '0 · frictionless' : v < 20 ? `${v} · slick` : v > 70 ? `${v} · sticky` : `${v}`,
+    coinGrip: v => v === 0 ? '0 · ice' : `${v}`,
     toyGrip: v => v === 0 ? 'Off' : `${v}`,
 };
 function refreshMenu() {
@@ -1987,7 +2106,7 @@ function refreshMenu() {
         document.getElementById('s-' + k).value = S[k];
         document.getElementById('v-' + k).innerText = sliders[k](S[k]);
     }
-    menu.querySelectorAll('.seg button').forEach(btn =>
+    menu.querySelectorAll('.seg button[data-mode]').forEach(btn =>
         btn.classList.toggle('on', (btn.dataset.mode === 'planar') === planar));
 }
 for (const k in sliders) {
@@ -1997,7 +2116,16 @@ for (const k in sliders) {
         refreshMenu(); saveSettings();
     });
 }
-menu.querySelectorAll('.seg button').forEach(btn => btn.addEventListener('click', () => {
+function refreshAxes() {
+    const fx = document.getElementById('flip-x'), fy = document.getElementById('flip-y');
+    if (!fx) return;
+    fx.classList.toggle('on', !!S.flipX); fy.classList.toggle('on', !!S.flipY);
+    document.getElementById('v-axes').innerText = folded ? 'tablet fold detected' : '';
+}
+document.getElementById('flip-x').addEventListener('click', () => { S.flipX = !S.flipX; baseInit = false; refreshAxes(); saveSettings(); });
+document.getElementById('flip-y').addEventListener('click', () => { S.flipY = !S.flipY; baseInit = false; refreshAxes(); saveSettings(); });
+refreshAxes();
+menu.querySelectorAll('.seg button[data-mode]').forEach(btn => btn.addEventListener('click', () => {
     setMode(btn.dataset.mode === 'planar'); refreshMenu(); saveSettings();
 }));
 document.getElementById('app-version').innerText = `Toddler Playground ${APP_VERSION} · ${APP_DATE}`;
@@ -2039,7 +2167,7 @@ fsBtn.addEventListener('click', async () => {
 });
 
 // testing hook
-window.__toy = { RES, get grav() { return [gravX, gravY, gravZ]; }, get motion() { return motionState; }, bodies, fallen, hole, S, setGrav: (x, y, z) => { gravX = x; gravY = y; gravZ = z; }, setMode, get D() { return D; } };
+window.__toy = { get bubble() { return bubble; }, RES, get grav() { return [gravX, gravY, gravZ]; }, get motion() { return motionState; }, bodies, fallen, hole, S, setGrav: (x, y, z) => { gravX = x; gravY = y; gravZ = z; }, setMode, get D() { return D; } };
 }
 </script>
 </body>
