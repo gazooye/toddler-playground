@@ -2,7 +2,7 @@
 
 A single-file web toy (`index.html`) for a 1-year-old: a phone-sized "box" of marbles and coins on green felt that reacts to tilting and shaking the phone. Goal: calm, tactile, short sessions — not a screen-time hook.
 
-Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v25**. The version shows at the bottom of the ⚙ menu (`APP_VERSION` / `APP_DATE` near the top of the script): **bump them with every change** so it's easy to check which build a device is running.
+Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v26**. The version shows at the bottom of the ⚙ menu (`APP_VERSION` / `APP_DATE` near the top of the script): **bump them with every change** so it's easy to check which build a device is running.
 
 ## Hosting
 
@@ -66,3 +66,11 @@ Headless Chrome via Playwright with SwiftShader WebGL (`--use-gl=angle --use-ang
 - **Two-finger bubble**: two touches on the empty felt make a circle whose diameter is the line between the fingers (`bubble`, `updateBubble`, `inBubble`). Toys whose center is inside float weightless (no gravity/shake/felt, drift up to mid-box), bounce springily off the edge (`BUBBLE_BOUNCE` 0.95, contact type `bubble`). Lifting either finger pops it. Overfilling it (squeezing smaller than the toys can fit) leaves some poking through the edge.
 - **Long-press menu** (Save image / Inspect) blocked: `contextmenu`, `selectstart`, `dragstart` prevented.
 - **Convertible fold detection** (non-iOS): z averaged over ~1 s; sustained gravity pointing out of the screen (< -5 m/s², hysteresis back above 3) = folded back into tablet mode → up/down and depth reversed. No web API exposes the hinge state. Manual `S.flipX` / `S.flipY` apply on top.
+
+## v26 additions
+- **Dice** (kind `die`, shader mode 8): two rounded cubes (yellow, light pink; black dimpled pips, opposite faces add to 7). Shape = core cube of half-size `h - rr` grown by `rr = 0.3 h`; `b.r` is the bounding sphere, `rad2D(b)` the size seen from above (picking, bubble, planar). Contacts: `diePlanes` (8 corner spheres vs walls/felt/glass, hole edge, hole tube), `dieSphere` (exact), `dieCoin` (coin rim points vs die + die corners/edge middles vs coin), `dieDie` (corners + edge middles + inner ball, both ways). Isotropic inertia. Extra solver passes for dice contacts (`DIE_EXTRA_ITERS`). Let go of a die and it gets a tumbling spin. Felt grip for dice follows the Coin/dice grip slider (×1.2). Shadows: rounded-box SDF sampled along the light ray (quaternion in uObjC, hc/rr in uObjB.zw).
+- **Bubble pull**: toys within `max(70, 0.6 r)` + their size outside the bubble are pulled in (`BUBBLE_PULL` 0.6 g, stronger closer) and lifted a little; the edge's positional push is soft (w 0.25) so a toy pulled in eases inside.
+- **Fold detection**: slow average (~3 s) + hysteresis (< -6 to fold, > 2 to unfold); a brief turn-over doesn't trigger it. `S.autoFold`: pressing a Flip switches it off, keeping whatever Auto was doing (baked into the manual flips) so only the pressed direction changes; the Auto button turns it back on and resets the flips. Depth (z) always self-corrects.
+- **Border bounce** slider (`S.wallBounce`, 0-100 → `BOUNCE.wall`).
+- **Menu**: sliders paired two per row.
+- **Keyboard Lock**: in full screen, Esc is captured (`navigator.keyboard.lock(['Escape'])`): leaving takes holding Esc. Edge swipes on ChromeOS can't be blocked by a web page (only managed kiosk mode does that).

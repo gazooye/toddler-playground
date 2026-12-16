@@ -52,6 +52,10 @@
     }
     #menu-handle span { font-weight: 400; font-size: 12px; opacity: 0.6; }
     #menu .version { font: 12px monospace; text-align: center; opacity: 0.6; margin-top: -4px; }
+    .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .pair .row { font-size: 14px !important; min-width: 0; }
+    .pair .row > span { gap: 4px; white-space: nowrap; }
+    .seg3 { grid-template-columns: 0.8fr 1fr 1fr !important; }
     .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
     .seg button {
         min-height: 44px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.25);
@@ -85,23 +89,35 @@
             <button data-mode="real">Realistic 3D</button>
         </div>
     </div>
-    <label class="row"><span>Size <b id="v-size"></b></span><input id="s-size" type="range" min="40" max="130" step="5"></label>
-    <label class="row"><span>Gravity <b id="v-gravity"></b></span><input id="s-gravity" type="range" min="5" max="100" step="5"></label>
-    <label class="row"><span>Shake strength <b id="v-shake"></b></span><input id="s-shake" type="range" min="0" max="400" step="10"></label>
-    <label class="row"><span>Box depth <b id="v-depth"></b></span><input id="s-depth" type="range" min="110" max="400" step="10"></label>
-    <label class="row"><span>Hole size <b id="v-hole"></b></span><input id="s-hole" type="range" min="0" max="120" step="4"></label>
-    <label class="row"><span>Felt grip <b id="v-feltGrip"></b></span><input id="s-feltGrip" type="range" min="0" max="120" step="5"></label>
-    <label class="row"><span>Coin grip <b id="v-coinGrip"></b></span><input id="s-coinGrip" type="range" min="0" max="100" step="5"></label>
-    <label class="row"><span>Marble grip <b id="v-toyGrip"></b></span><input id="s-toyGrip" type="range" min="0" max="300" step="10"></label>
-    <div class="row"><span>Rendering <b id="v-res"></b></span></div>
+    <div class="pair">
+        <label class="row"><span>Size <b id="v-size"></b></span><input id="s-size" type="range" min="40" max="130" step="5"></label>
+        <label class="row"><span>Box depth <b id="v-depth"></b></span><input id="s-depth" type="range" min="110" max="400" step="10"></label>
+    </div>
+    <div class="pair">
+        <label class="row"><span>Gravity <b id="v-gravity"></b></span><input id="s-gravity" type="range" min="5" max="100" step="5"></label>
+        <label class="row"><span>Shake <b id="v-shake"></b></span><input id="s-shake" type="range" min="0" max="400" step="10"></label>
+    </div>
+    <div class="pair">
+        <label class="row"><span>Hole <b id="v-hole"></b></span><input id="s-hole" type="range" min="0" max="120" step="4"></label>
+        <label class="row"><span>Border bounce <b id="v-wallBounce"></b></span><input id="s-wallBounce" type="range" min="0" max="100" step="5"></label>
+    </div>
+    <div class="pair">
+        <label class="row"><span>Felt grip <b id="v-feltGrip"></b></span><input id="s-feltGrip" type="range" min="0" max="120" step="5"></label>
+        <label class="row"><span>Coin/dice grip <b id="v-coinGrip"></b></span><input id="s-coinGrip" type="range" min="0" max="100" step="5"></label>
+    </div>
+    <div class="pair">
+        <label class="row"><span>Marble grip <b id="v-toyGrip"></b></span><input id="s-toyGrip" type="range" min="0" max="300" step="10"></label>
+        <div class="row"><span>Rendering</span><b id="v-res"></b></div>
+    </div>
     <div class="row">
         <span>Tilt direction <b id="v-axes"></b></span>
-        <div class="seg">
+        <div class="seg seg3">
+            <button id="flip-auto">Auto</button>
             <button id="flip-x">Flip ← →</button>
             <button id="flip-y">Flip ↑ ↓</button>
         </div>
     </div>
-    <div class="note">Rendering adjusts itself to keep the motion smooth. Box depth is in marble widths and only matters in Realistic 3D. Hole size is a share of a coin's width. Hold a finger on the empty felt to bring back toys that fell in. Felt grip: how soon marbles roll to a stop on the felt (0 = they never stop). Coin grip: how much tilt coins need before they slide (0 = like ice). Marble grip: how quickly marbles resting on each other stop turning.</div>
+    <div class="note">Rendering adjusts itself to keep the motion smooth. Box depth is in marble widths and only matters in Realistic 3D. Hole is a share of a coin's width. Border bounce: how springy the box's sides are (100 = never loses speed). Hold a finger on the empty felt to bring back toys that fell in. Felt grip: how soon marbles roll to a stop on the felt (0 = they never stop). Coin/dice grip: how much tilt coins and dice need before they slide (0 = like ice). Marble grip: how quickly marbles resting on each other stop turning. Tilt direction: Auto turns up/down around when a convertible is folded into a tablet; pressing a Flip button switches Auto off until you press Auto again.</div>
     <button id="fs-toggle" class="btn">Full screen</button>
     <button id="menu-close" class="btn">Done</button>
     <div id="app-version" class="version"></div>
@@ -116,9 +132,9 @@
 for (const ev of ['contextmenu', 'selectstart', 'dragstart']) window.addEventListener(ev, (e) => e.preventDefault());
 
 // Bump with every change, so the settings menu shows which version the device is really running.
-const APP_VERSION = 'v25';
+const APP_VERSION = 'v26';
 const APP_DATE = '2026-12-16';
-const DEFAULTS = { mode: 'real', size: 100, gravity: 25, shake: 220, depth: 220, hole: 88, holeX: 0.5, holeY: 0.2, feltGrip: 40, toyGrip: 150, coinGrip: 27, flipX: false, flipY: false };
+const DEFAULTS = { mode: 'real', size: 100, gravity: 25, shake: 220, depth: 220, hole: 88, holeX: 0.5, holeY: 0.2, feltGrip: 40, toyGrip: 150, coinGrip: 27, wallBounce: 50, flipX: false, flipY: false, autoFold: true };
 let S = { ...DEFAULTS };
 try {
     const saved = localStorage.getItem('toddlerPlayground.v10');
@@ -138,19 +154,21 @@ const CFG = {
     // felt rolling resistance and marble-on-marble rolling friction are menu settings: S.feltGrip, S.toyGrip
     // coin sliding friction on the felt is a menu setting: S.coinGrip
     BUBBLE_BOUNCE: 0.95,    // two-finger bubble: how springy its edge is
+    BUBBLE_PULL: 0.6,       // ...and how hard it pulls in toys just outside it (in g)
     DRAG_STIFFNESS: 28,
     ROLL_GRAB: 0.45,        // grab a marble further than this from its middle (share of radius) to roll it instead of lifting
     DRAG_MAX_SPEED: 2600,
     HELD_MASS_FACTOR: 5,    // a dragged toy pushes like it's 5x heavier (never infinitely)
     SOLVER_ITERS: 10,
+    DIE_EXTRA_ITERS: 10,
     COIN_FLAT_ZONE: 0.25,   // held within this share of the radius: the coin stays flat
     COIN_EDGE_ZONE: 0.75,   // held beyond this share: it hangs vertically (in between: a matching angle)
     HANG_STIFF: 150,        // how firmly a held coin returns to its hanging angle
     HANG_DAMP: 17,          // how quickly its swinging dies down (higher = less wobble)
 };
 // friction / bounce per surface pair
-const MU = { marbleFelt: 0.3, coinFelt: 0.27, glass: 0.05, wall: 0.25, mm: 0.3, mc: 0.25, cc: 0.35, lip: 0.1 };
-const BOUNCE = { felt: 0.3, glass: 0.45, wall: 0.5, marble: 0.85, coin: 0.3 };
+const MU = { marbleFelt: 0.3, coinFelt: 0.27, glass: 0.05, wall: 0.25, mm: 0.3, mc: 0.25, cc: 0.35, lip: 0.1, dm: 0.3, dc: 0.35, dd: 0.4 };
+const BOUNCE = { felt: 0.3, glass: 0.45, wall: 0.5, marble: 0.85, coin: 0.3, dieFelt: 0.3, die: 0.4, dieMarble: 0.6 };   // wall: Border bounce setting
 const FELT = [0.13, 0.40, 0.27];
 
 // =====================================================================
@@ -407,7 +425,11 @@ function impactSound(a, b, speed) {
     if (!actx || s < 0.025) return;
     const vol = 0.02 + 0.33 * Math.pow(s, 1.3);
     const coins = (a.kind === 'coin') + (b.kind === 'coin');
-    if (coins === 0) {
+    if (a.kind === 'die' || b.kind === 'die') {   // plastic: a short, dry "tok"
+        const f = (coins ? 1250 : 820) * jitter();
+        softTone([[f, 1], [f * 2.3, 0.25]], vol * 0.7, 0.05 + 0.03 * s, 1500 + 1200 * s, 0.002);
+        softPuff(vol * 0.2, 1200, 0.03);
+    } else if (coins === 0) {
         const f = 600 * Math.sqrt(BASE_R / (a.r + b.r)) * jitter();
         softTone([[f, 1], [f * 2.03, 0.16]], vol, 0.07 + 0.05 * s, 900 + 1500 * s, 0.003);
     } else if (coins === 1) {
@@ -442,7 +464,7 @@ function feltDropSound(b, speed) {   // landing back on the felt
 function glassTapSound(b, speed) {   // bumping the screen glass
     const s = Math.min(1, speed / 1400);
     if (!actx || s < 0.04) return;
-    const f = (b.kind === 'coin' ? 1500 : 950) * jitter();
+    const f = (b.kind === 'coin' ? 1500 : b.kind === 'die' ? 1150 : 950) * jitter();
     softTone([[f, 1], [f * 1.7, 0.2]], 0.02 + 0.14 * s, 0.07, 1300, 0.004);
 }
 
@@ -497,7 +519,7 @@ function updateLoopSounds() {
         const sp = Math.hypot(b.vx, b.vy);
         if (sp < 8) continue;
         const k = Math.min(1, sp / 1400) * press;
-        if (b.kind === 'coin') slide += k; else { roll += k; rollW += k * k; }
+        if (b.kind !== 'marble') slide += k; else { roll += k; rollW += k * k; }
     }
     const lvl = Math.min(1, roll / 2.5);
     const avg = roll > 0 ? rollW / roll : 0;
@@ -534,8 +556,10 @@ let axisSign = 0, zAvg = 0, zCount = 0;
 // which is upside down: up/down and depth come out reversed (left/right doesn't). No web API tells
 // us the hinge state, so we watch the data: lying screen-up, gravity should point "into" the screen.
 // If it keeps pointing out of it, treat the device as folded and turn up/down + depth around.
-// (The Flip buttons in settings override this by hand.)
-let folded = false;
+// It needs ~3 s of steady readings before it changes its mind, so a toddler turning the device over
+// for a moment doesn't trigger it. Pressing a Flip button switches the up/down part off (S.autoFold)
+// until Auto is pressed again; depth always self-corrects (gravity pulling toys onto the glass is never wanted).
+let folded = false, zSlow = 0;
 
 function handleDeviceMotion(e) {
     const acc = e.accelerationIncludingGravity;
@@ -543,21 +567,22 @@ function handleDeviceMotion(e) {
     const G = 9.81;
     sensorsActive = true; manualTiltMode = false; motionState = 'on';
     const rz = acc.z === null || acc.z === undefined ? 0 : acc.z;
-    zAvg = zAvg * 0.97 + rz * 0.03; zCount++;
+    zAvg = zAvg * 0.97 + rz * 0.03; zSlow = zSlow * 0.995 + rz * 0.005; zCount++;
     if (IS_IOS) {
         // iPhone/iPad: every axis has the opposite sign; confirm once from the data
         if (!axisSign && zCount > 20 && Math.abs(zAvg) > 4.5) { axisSign = Math.sign(zAvg); baseInit = false; }
-    } else if (zCount > 30) {
-        // others: keep checking, with hysteresis, so folding/unfolding later is followed too
-        const f = folded ? zAvg < 3 : zAvg < -5;
+    } else if (zCount > 200) {
+        // others: keep checking (slow average + hysteresis), so folding/unfolding later is followed too
+        const f = folded ? zSlow < 2 : zSlow < -6;
         if (f !== folded) { folded = f; baseInit = false; refreshAxes(); }
     }
     const sg = IS_IOS ? (axisSign || -1) : 1;
-    const fy = folded ? -1 : 1;                          // folded: up/down and depth turned around
+    const fy = folded && S.autoFold ? -1 : 1;            // folded: up/down turned around (unless set by hand)
+    const fz = folded ? -1 : 1;                          // ...and depth
     let [sx, sy] = toScreen(-sg * acc.x / G, sg * fy * acc.y / G);
     if (S.flipX) sx = -sx;
     if (S.flipY) sy = -sy;
-    const sz = (acc.z === null || acc.z === undefined ? G : sg * fy * acc.z) / G;
+    const sz = (acc.z === null || acc.z === undefined ? G : sg * fz * acc.z) / G;
     if (!baseInit) { baseX = sx; baseY = sy; baseZ = sz; baseInit = true; }
     const F = CFG.GRAVITY_FOLLOW;
     baseX += (sx - baseX) * F; baseY += (sy - baseY) * F; baseZ += (sz - baseZ) * F;
@@ -681,11 +706,16 @@ for (const L of LOOKS) {
     bodies.push({ kind: 'marble', look: L, rel, m: Math.pow(rel, 3) });
 }
 for (const C of COINS) bodies.push({ kind: 'coin', look: { mode: 6, ...C }, rel: 1.4, m: 1.35 });
+// two dice: glossy rounded plastic with black pips (shader mode 8)
+const DICE = [[1.0, 0.80, 0.20], [0.99, 0.64, 0.74]];   // yellow, light pink
+for (const a of DICE) bodies.push({ kind: 'die', look: { mode: 8, a, b: [0.035, 0.035, 0.04] }, rel: 0.85, m: 1.1 });
 for (const b of bodies) Object.assign(b, {
     r: 0, t: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0,
     q: b.kind === 'coin' ? (a => [Math.cos(a), 0, 0, Math.sin(a)])(Math.random() * 3) : randomQuat(),
-    held: null, seed: Math.random() * 50, im: 1, ia: 0, ib: 0, ax: [0, 0, 1], onFloor: true, floorJ: 0,
+    held: null, seed: Math.random() * 50, im: 1, ia: 0, ib: 0, ax: [0, 0, 1], onFloor: true, floorJ: 0, h: 0, rr: 0,
 });
+// size of a toy seen from above (picking it up, the bubble, planar mode): a die's bounding sphere is much bigger
+const rad2D = b => b.kind === 'die' ? b.h * 1.25 : b.r;
 
 // ---- small 3D helpers ----
 const Z_AXIS = [0, 0, 1];
@@ -701,6 +731,7 @@ const axisOf = q => { const [w, x, y, z] = q; return [2 * (x * z + w * y), 2 * (
 
 // half-size toward the screen (a tilted coin sticks up more than a flat one)
 function ext(b) {
+    if (b.kind === 'die') { const m = mat(b.q); return (b.h - b.rr) * (Math.abs(m[6]) + Math.abs(m[7]) + Math.abs(m[8])) + b.rr; }
     if (b.kind !== 'coin') return b.r;
     const az = Math.min(1, Math.abs(b.ax[2]));
     return az * b.t + b.r * Math.sqrt(Math.max(0, 1 - az * az));
@@ -710,6 +741,7 @@ const restZ = b => D - ext(b);
 function setInertia(b) {
     const m = b.m, R = b.r;
     if (b.kind === 'coin') { b.Iz = 0.5 * m * R * R; b.Ixy = 0.25 * m * R * R + m * (2 * b.t) ** 2 / 12; }
+    else if (b.kind === 'die') { b.Iz = b.Ixy = m * (2 * b.h) ** 2 / 6; }   // a cube turns the same about any axis
     else { b.Iz = b.Ixy = 0.4 * m * R * R; }
     if (b.held && b.kind !== 'coin') { b.im = 1 / (m * CFG.HELD_MASS_FACTOR); b.ia = 0; b.ib = 0; return; }
     b.im = 1 / m;
@@ -738,6 +770,7 @@ function applySize() {
     for (const b of [...bodies, ...fallen]) {
         b.r = R * b.rel;
         b.t = b.kind === 'coin' ? b.r * 0.1 : 0;
+        if (b.kind === 'die') { b.h = R * b.rel; b.rr = b.h * 0.3; b.r = Math.sqrt(3) * (b.h - b.rr) + b.rr; }   // r: bounding sphere
         setInertia(b);
     }
     let maxD = 0; for (const b of bodies) maxD = Math.max(maxD, b.kind === 'coin' ? 2 * b.t : 2 * b.r);
@@ -750,7 +783,7 @@ function setMode(isPlanar) {
     planar = isPlanar; S.mode = planar ? 'planar' : 'real';
     for (const b of bodies) {
         if (planar) {
-            if (b.kind === 'coin') flattenCoin(b);
+            if (b.kind !== 'marble') flattenCoin(b);   // coins flat, dice on a face
             b.z = restZ(b); b.vz = 0; b.wx = 0; b.wy = 0;
         }
         setInertia(b);
@@ -779,7 +812,7 @@ function pairMu(a, b) {
     const c = (a.kind === 'coin') + (b.kind === 'coin');
     return c === 0 ? MU.mm : c === 1 ? MU.mc : MU.cc;
 }
-const pairE = (a, b) => (a.kind === 'coin' || b.kind === 'coin') ? BOUNCE.coin : BOUNCE.marble;
+const pairE = (a, b) => (a.kind === 'die' || b.kind === 'die') ? BOUNCE.die : (a.kind === 'coin' || b.kind === 'coin') ? BOUNCE.coin : BOUNCE.marble;
 
 const RIM_N = 12;
 // points around both rims of a coin: offsets from its center, in world space
@@ -952,16 +985,131 @@ function coinPlanes(C, b) {
     group(C, start);
 }
 
+// ---- dice: a cube with rounded edges = a smaller "core" cube grown by a sphere of radius rr ----
+const DIE_SIGNS = [];
+for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) DIE_SIGNS.push([sx, sy, sz]);
+const DIE_EDGES = [];   // middles of the 12 edges
+for (let a = 0; a < 3; a++) for (const s1 of [-1, 1]) for (const s2 of [-1, 1]) {
+    const v = [0, 0, 0]; v[(a + 1) % 3] = s1; v[(a + 2) % 3] = s2; DIE_EDGES.push(v);
+}
+// centers of the rounded corners (world offsets from the die's center); with edges: also the edge middles
+function dieCorners(d, withEdges) {
+    const m = mat(d.q), hc = d.h - d.rr, out = [];
+    for (const v of DIE_SIGNS) out.push(mv(m, [v[0] * hc, v[1] * hc, v[2] * hc]));
+    if (withEdges) for (const v of DIE_EDGES) out.push(mv(m, [v[0] * hc, v[1] * hc, v[2] * hc]));
+    return out;
+}
+// a ball of `radius` at local point l against the die: normal (local, out of the die), pen, s = touching point on the die
+function roundBoxFeature(d, l, radius) {
+    const hc = d.h - d.rr;
+    const cl = [Math.max(-hc, Math.min(hc, l[0])), Math.max(-hc, Math.min(hc, l[1])), Math.max(-hc, Math.min(hc, l[2]))];
+    const ex = l[0] - cl[0], ey = l[1] - cl[1], ez = l[2] - cl[2], dist = Math.hypot(ex, ey, ez);
+    if (dist > 1e-6) {
+        if (dist >= radius + d.rr + MARGIN) return null;
+        const n = [ex / dist, ey / dist, ez / dist];
+        return { n, pen: radius + d.rr - dist, s: [cl[0] + n[0] * d.rr, cl[1] + n[1] * d.rr, cl[2] + n[2] * d.rr] };
+    }
+    let k = 0, best = -Infinity;   // inside the core: out through the nearest face
+    for (let i = 0; i < 3; i++) { const q = Math.abs(l[i]) - hc; if (q > best) { best = q; k = i; } }
+    const n = [0, 0, 0]; n[k] = l[k] >= 0 ? 1 : -1;
+    const sp = l.slice(); sp[k] = n[k] * (hc + d.rr);
+    return { n, pen: radius + d.rr - best, s: sp };
+}
+function dieSphere(C, d, s) {
+    const dx = s.x - d.x, dy = s.y - d.y, dz = s.z - d.z;
+    if (Math.hypot(dx, dy, dz) > d.r + s.r + MARGIN) return;
+    const m = mat(d.q), f = roundBoxFeature(d, mtv(m, [dx, dy, dz]), s.r);
+    if (!f) return;
+    const n = mv(m, f.n);
+    addC(C, d, s, n[0], n[1], n[2], mv(m, f.s), [-n[0] * s.r, -n[1] * s.r, -n[2] * s.r], f.pen, MU.dm, BOUNCE.dieMarble, 'pair');
+}
+function dieCoin(C, d, c) {
+    if (Math.hypot(c.x - d.x, c.y - d.y, c.z - d.z) > d.r + c.r + c.t + MARGIN) return;
+    const start = C.length, md = mat(d.q), mc = mat(c.q);
+    for (const ro of rimPoints(c)) {   // the coin's rims pressing on the die
+        const f = roundBoxFeature(d, mtv(md, [c.x + ro[0] - d.x, c.y + ro[1] - d.y, c.z + ro[2] - d.z]), 0);
+        if (!f) continue;
+        const n = mv(md, f.n);
+        addC(C, d, c, n[0], n[1], n[2], mv(md, f.s), ro, f.pen, MU.dc, BOUNCE.die, 'pair');
+    }
+    for (const p of dieCorners(d, true)) {   // the die's corners and edges pressing on the coin
+        const f = coinFeature(c, mtv(mc, [d.x + p[0] - c.x, d.y + p[1] - c.y, d.z + p[2] - c.z]), d.rr);
+        if (!f) continue;
+        const n = mv(mc, f.n);   // from the coin toward the die
+        addC(C, c, d, n[0], n[1], n[2], mv(mc, f.cl), [p[0] - n[0] * d.rr, p[1] - n[1] * d.rr, p[2] - n[2] * d.rr], f.pen, MU.dc, BOUNCE.die, 'pair');
+    }
+    group(C, start);
+}
+function dieDie(C, a, b) {
+    if (Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) > a.r + b.r + MARGIN) return;
+    const start = C.length;
+    for (const [P, Q] of [[a, b], [b, a]]) {
+        const mq = mat(Q.q);
+        // P's rounded corners and edges, plus its inner ball (a backstop against deep overlaps), against Q
+        for (const [p, rad] of [...dieCorners(P, true).map(p => [p, P.rr]), [[0, 0, 0], P.h]]) {
+            const f = roundBoxFeature(Q, mtv(mq, [P.x + p[0] - Q.x, P.y + p[1] - Q.y, P.z + p[2] - Q.z]), rad);
+            if (!f) continue;
+            const n = mv(mq, f.n);   // from Q toward P
+            addC(C, Q, P, n[0], n[1], n[2], mv(mq, f.s), [p[0] - n[0] * rad, p[1] - n[1] * rad, p[2] - n[2] * rad], f.pen, MU.dd, BOUNCE.die, 'pair');
+        }
+    }
+    group(C, start);
+}
+// walls, felt, glass and the hole for a die: its rounded corners are the parts that can touch a flat surface
+function diePlanes(C, b) {
+    const corners = dieCorners(b, false), rr = b.rr;
+    const planes = [
+        [1, 0, 0, p => RAIL - (b.x + p[0]), MU.wall, BOUNCE.wall, 'wall'],
+        [-1, 0, 0, p => b.x + p[0] - (W - RAIL), MU.wall, BOUNCE.wall, 'wall'],
+        [0, 1, 0, p => RAIL - (b.y + p[1]), MU.wall, BOUNCE.wall, 'wall'],
+        [0, -1, 0, p => b.y + p[1] - (H - RAIL), MU.wall, BOUNCE.wall, 'wall'],
+        [0, 0, -1, p => b.z + p[2] - D, S.coinGrip / 100 * 1.2, BOUNCE.dieFelt, 'floor'],   // Coin & dice grip
+        [0, 0, 1, p => -(b.z + p[2]), MU.glass, BOUNCE.glass, 'lid'],
+    ];
+    for (const [nx, ny, nz, penOf, mu, e, type] of planes) {
+        const start = C.length;
+        for (const c of corners) {
+            const p = [c[0] - nx * rr, c[1] - ny * rr, c[2] - nz * rr];   // the corner's point nearest this surface
+            if (type === 'floor' && Math.hypot(b.x + p[0] - hole.x, b.y + p[1] - hole.y) < hole.r) continue;
+            const pen = penOf(p);
+            if (pen > -MARGIN) addC(C, null, b, nx, ny, nz, null, p, pen, mu, e, type);
+        }
+        group(C, start);
+    }
+    if (hole.r <= 0 || Math.hypot(b.x - hole.x, b.y - hole.y) > hole.r + b.r + MARGIN || b.z + b.r < D - MARGIN) return;
+    let start = C.length;
+    const m = mat(b.q);
+    for (let k = 0; k < 24; k++) {   // the hole's round edge pressing on the die
+        const a = k * Math.PI / 12;
+        const e = [hole.x + Math.cos(a) * hole.r - b.x, hole.y + Math.sin(a) * hole.r - b.y, D - b.z];
+        const f = roundBoxFeature(b, mtv(m, e), 0);
+        if (!f) continue;
+        const n = mv(m, f.n);
+        addC(C, null, b, -n[0], -n[1], -n[2], null, e, f.pen, MU.lip, BOUNCE.felt, 'floor');
+    }
+    group(C, start);
+    start = C.length;
+    for (const c of corners) {   // corners that went down into the hole's tube
+        if (b.z + c[2] <= D + 1.5) continue;
+        const px = b.x + c[0] - hole.x, py = b.y + c[1] - hole.y, rho = Math.hypot(px, py);
+        if (rho + rr > hole.r - MARGIN && rho < hole.r + 4 && rho > 1e-6)
+            addC(C, null, b, -px / rho, -py / rho, 0, null, [c[0] + px / rho * rr, c[1] + py / rho * rr, c[2]], rho + rr - hole.r, MU.wall, 0.2, 'none');
+    }
+    group(C, start);
+}
+
 function genContacts() {
+    BOUNCE.wall = S.wallBounce / 100;
     const C = [];
     for (const b of bodies) {
         if (inBubble(b)) {   // the bubble's edge holds it in (and bounces it back, springily)
-            const dx = b.x - bubble.x, dy = b.y - bubble.y, d = Math.hypot(dx, dy);
-            if (d + b.r > bubble.r - MARGIN && d > 1e-6)
-                addC(C, null, b, -dx / d, -dy / d, 0, null, [dx / d * b.r, dy / d * b.r, 0], d + b.r - bubble.r, 0, CFG.BUBBLE_BOUNCE, 'bubble');
+            const dx = b.x - bubble.x, dy = b.y - bubble.y, d = Math.hypot(dx, dy), br = rad2D(b);
+            if (d + br > bubble.r - MARGIN && d > 1e-6)   // (gentle positional push: a toy just pulled in eases inside)
+                addC(C, null, b, -dx / d, -dy / d, 0, null, [dx / d * br, dy / d * br, 0], d + br - bubble.r, 0, CFG.BUBBLE_BOUNCE, 'bubble').w = 0.25;
         }
         if (b.kind === 'coin' && !planar) { coinPlanes(C, b); continue; }
-        const r = b.r;
+        if (b.kind === 'die' && !planar) { diePlanes(C, b); continue; }
+        const r = rad2D(b);
         if (b.x - r < RAIL + MARGIN) addC(C, null, b, 1, 0, 0, null, [-r, 0, 0], RAIL - (b.x - r), MU.wall, BOUNCE.wall, 'wall');
         if (b.x + r > W - RAIL - MARGIN) addC(C, null, b, -1, 0, 0, null, [r, 0, 0], b.x + r - (W - RAIL), MU.wall, BOUNCE.wall, 'wall');
         if (b.y - r < RAIL + MARGIN) addC(C, null, b, 0, 1, 0, null, [0, -r, 0], RAIL - (b.y - r), MU.wall, BOUNCE.wall, 'wall');
@@ -989,10 +1137,16 @@ function genContacts() {
         for (let j = i + 1; j < bodies.length; j++) {
             const a = bodies[i], b = bodies[j];
             if (planar) {   // flat discs side by side, never overlapping
-                const dx = b.x - a.x, dy = b.y - a.y, rs = a.r + b.r, d2 = dx * dx + dy * dy;
+                const ra = rad2D(a), rb = rad2D(b);
+                const dx = b.x - a.x, dy = b.y - a.y, rs = ra + rb, d2 = dx * dx + dy * dy;
                 if (d2 >= (rs + MARGIN) * (rs + MARGIN)) continue;
                 const d = Math.sqrt(d2), nx = d > 1e-6 ? dx / d : 1, ny = d > 1e-6 ? dy / d : 0;
-                addC(C, a, b, nx, ny, 0, [nx * a.r, ny * a.r, 0], [-nx * b.r, -ny * b.r, 0], rs - d, pairMu(a, b), pairE(a, b), 'pair');
+                addC(C, a, b, nx, ny, 0, [nx * ra, ny * ra, 0], [-nx * rb, -ny * rb, 0], rs - d, pairMu(a, b), pairE(a, b), 'pair');
+            } else if (a.kind === 'die' || b.kind === 'die') {
+                const d = a.kind === 'die' ? a : b, o = d === a ? b : a;
+                if (o.kind === 'die') dieDie(C, a, b);
+                else if (o.kind === 'marble') dieSphere(C, d, o);
+                else dieCoin(C, d, o);
             } else if (a.kind === 'marble' && b.kind === 'marble') {
                 const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, rs = a.r + b.r;
                 const rm = rs + MARGIN;
@@ -1094,9 +1248,14 @@ function solve(C, h, aMag, joints) {
         c.rollMu = planar || !marble || held ? 0 : c.type === 'floor' ? S.feltGrip / 1000 : grip;
         c.rollR = Math.min(c.A ? c.A.r : Infinity, c.B ? c.B.r : Infinity);
     }
-    for (let it = 0; it < CFG.SOLVER_ITERS; it++) {
+    // dice touch through corners far from their middle, which needs more passes to settle the forces
+    // (too few and they slide on slopes they should grip); the extra passes only visit dice contacts
+    for (const c of C) c.die = (c.A && c.A.kind === 'die') || (c.B && c.B.kind === 'die');
+    const hasDie = C.some(c => c.die);
+    for (let it = 0; it < CFG.SOLVER_ITERS + (hasDie ? CFG.DIE_EXTRA_ITERS : 0); it++) {
+        const extra = it >= CFG.SOLVER_ITERS;
         for (const c of C) {
-            if (c.kn <= 0) continue;
+            if (c.kn <= 0 || (extra && !c.die)) continue;
             let rv = relVel(c);
             const vn = rv[0] * c.nx + rv[1] * c.ny + rv[2] * c.nz;
             let dj = (c.bias - vn) / c.kn;
@@ -1168,7 +1327,7 @@ function updateBubble() {
     bubble.x = (A.lx + B.lx) / 2; bubble.y = (A.ly + B.ly) / 2;
     bubble.r = Math.hypot(A.lx - B.lx, A.ly - B.ly) / 2;
 }
-const inBubble = b => !!bubble && !b.held && b.r < bubble.r * 0.95 && Math.hypot(b.x - bubble.x, b.y - bubble.y) < bubble.r;
+const inBubble = b => !!bubble && !b.held && rad2D(b) < bubble.r * 0.95 && Math.hypot(b.x - bubble.x, b.y - bubble.y) < bubble.r;
 
 let stepH = 1 / 240;
 function step(h) {
@@ -1253,14 +1412,24 @@ function step(h) {
             else b.vz = 0;
             continue;
         }
+        if (bubble) {   // toys just outside the bubble get pulled in (the closer, the harder)
+            const dx = bubble.x - b.x, dy = bubble.y - b.y, d = Math.hypot(dx, dy), br = rad2D(b);
+            const reach = Math.max(70, bubble.r * 0.6) + br;
+            if (d > 1e-6 && d < bubble.r + reach && br < bubble.r * 0.95) {
+                const a = PX_PER_G * CFG.BUBBLE_PULL * (1 - Math.max(0, d - bubble.r) / reach);
+                b.vx += dx / d * a * h; b.vy += dy / d * a * h;
+                if (!planar) b.vz -= a * 0.25 * h;   // and lifted a little, off the felt
+                b.asleep = false; b.slow = 0;
+            }
+        }
         b.vx += ax * h; b.vy += ay * h;
         if (planar) {
             const sp = Math.hypot(b.vx, b.vy);
-            const stick = b.kind === 'coin' ? S.coinGrip / 100 * 1.1 : S.feltGrip / 1000 * 1.25;
-            const kin = b.kind === 'coin' ? S.coinGrip / 100 * 0.8 : S.feltGrip / 1000;
+            const stick = b.kind !== 'marble' ? S.coinGrip / 100 * 1.1 : S.feltGrip / 1000 * 1.25;
+            const kin = b.kind !== 'marble' ? S.coinGrip / 100 * 0.8 : S.feltGrip / 1000;
             if (sp < 5 && aXY < stick * Np) { b.vx = 0; b.vy = 0; }
             else if (sp > 0) { const d = Math.min(sp, kin * Np * h); b.vx -= b.vx / sp * d; b.vy -= b.vy / sp * d; }
-            b.wz *= Math.exp(-h * (b.kind === 'coin' ? 4 : 1.2));
+            b.wz *= Math.exp(-h * (b.kind !== 'marble' ? 4 : 1.2));
             b.vz = 0;
         } else {
             b.vz += az * h;
@@ -1282,6 +1451,7 @@ function step(h) {
             b.onFloor = b.floorJ > 0;
             if (b.held || b.supJ <= 0) continue;
             if (b.kind === 'coin') { const k = Math.exp(-h * 0.4); b.wx *= k; b.wy *= k; b.wz *= k; continue; }
+            if (b.kind === 'die') { const k = Math.exp(-h * (b.onFloor ? 1.2 : 0.4)); b.wx *= k; b.wy *= k; b.wz *= k; continue; }
             const Nf = b.floorJ * b.im / h;                              // pressed onto the felt
             // felt: rolling resistance (Felt grip setting) and the tilt below which a resting marble stays put
             const rr = S.feltGrip / 1000, stick = rr * 1.25;
@@ -1328,7 +1498,7 @@ function letGo(b) {
 
 function hasFallen(b) {
     const rho = Math.hypot(b.x - hole.x, b.y - hole.y);
-    if (planar) return b.r < hole.r && rho < hole.r * 0.8;   // pinned toys slip in once over the middle
+    if (planar) return rad2D(b) < hole.r && rho < hole.r * 0.8;   // pinned toys slip in once over the middle
     return rho < hole.r + b.r && b.z - ext(b) > D + 1;      // completely below the felt
 }
 
@@ -1432,6 +1602,11 @@ float vnoise(vec3 p){
 }
 float fbm(vec3 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 3; i++){ s += a * vnoise(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= 0.5; } return s; }
 
+// rounded cube: core half-size hc grown by rr
+float sdRB(vec3 p, float hc, float rr){ vec3 q = abs(p) - vec3(hc); return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - rr; }
+// world -> die frame, from the die's quaternion (w, x, y, z)
+vec3 qInv(vec4 q, vec3 v){ vec3 u = -q.yzw; return v + 2.0 * cross(u, cross(u, v) + q.x * v); }
+
 // March a ray from P toward the light; every toy can block it (soft edges from the light's size)
 float shadowVis(vec3 P){
     float v = 1.0;
@@ -1447,6 +1622,15 @@ float shadowVis(vec3 P){
                 float d = length(oc - uL * t);
                 float w = max(1.5, t * 0.05);
                 occ = 1.0 - smoothstep(o.w - w, o.w + w, d);
+            }
+        } else if (ob.x > 1.5) {   // die: how deep the ray passes through the rounded cube (3 samples)
+            vec3 oc = o.xyz - P;
+            float t = dot(oc, uL);
+            if (t > 0.0) {
+                float w = max(1.5, t * 0.05), dm = 1e9;
+                for (int k = 0; k < 3; k++)
+                    dm = min(dm, sdRB(qInv(uObjC[i], P + uL * (t + (float(k) - 1.0) * ob.z * 0.8) - o.xyz), ob.z, ob.w));
+                occ = 1.0 - smoothstep(-w, w, dm);
             }
         } else {
             vec3 ax = uObjC[i].xyz;
@@ -1600,9 +1784,90 @@ vec4 shadeCoin(vec2 uv){
     return vec4(col, alpha);
 }
 
+// pips of face n (1-6); f: position on the face in half-edges. Returns distance to the nearest pip's middle.
+float pipD(vec2 f, float n){
+    float a = 0.5, d = 9.0;
+    if (mod(n, 2.0) > 0.5) d = min(d, length(f));
+    if (n > 1.5) { d = min(d, length(f - vec2(-a, -a))); d = min(d, length(f - vec2(a, a))); }
+    if (n > 3.5) { d = min(d, length(f - vec2(a, -a))); d = min(d, length(f - vec2(-a, a))); }
+    if (n > 5.5) { d = min(d, length(f - vec2(-a, 0.0))); d = min(d, length(f - vec2(a, 0.0))); }
+    return d;
+}
+vec2 pipC(vec2 f, float n){   // the nearest pip's middle (for the dimple's slope)
+    float a = 0.5, d = 9.0; vec2 c = vec2(0.0);
+    if (mod(n, 2.0) > 0.5) { d = length(f); c = vec2(0.0); }
+    for (int k = 0; k < 6; k++) {
+        vec2 q = k == 0 ? vec2(-a, -a) : k == 1 ? vec2(a, a) : k == 2 ? vec2(a, -a) : k == 3 ? vec2(-a, a) : k == 4 ? vec2(-a, 0.0) : vec2(a, 0.0);
+        bool on = k < 2 ? n > 1.5 : k < 4 ? n > 3.5 : n > 5.5;
+        if (on && length(f - q) < d) { d = length(f - q); c = q; }
+    }
+    return c;
+}
+
+// Ray-march a rounded cube in its own frame: glossy plastic with dimpled black pips
+vec4 shadeDie(vec2 uv){
+    float hc = uSelfT / uSelfPos.w, rr = uStyle / uSelfPos.w, hh = hc + rr;
+    vec3 o = uRot * vec3(uv, -3.0);
+    vec3 d = uRot * D0;
+    float b = dot(o, d), c = dot(o, o) - 1.0, disc = b * b - c;
+    if (disc < 0.0) return vec4(0.0);
+    float t = -b - sqrt(disc), tEnd = -b + sqrt(disc);
+    float minD = 1e9; vec3 pc = o + d * t; bool hit = false;
+    for (int i = 0; i < 40; i++) {
+        vec3 p = o + d * t;
+        float s = sdRB(p, hc, rr);
+        if (s < minD) { minD = s; pc = p; }
+        if (s < 0.0015) { hit = true; break; }
+        t += s;
+        if (t > tEnd) break;
+    }
+    float alpha = 1.0;
+    if (!hit) { alpha = clamp(1.0 - minD * uPx, 0.0, 1.0); if (alpha <= 0.0) return vec4(0.0); }
+    vec3 p = pc;
+    vec3 q = abs(p) - vec3(hc);
+    vec3 n = sign(p) * max(q, 0.0);
+    vec3 ap = abs(p);
+    vec3 fa = ap.z >= ap.x && ap.z >= ap.y ? vec3(0.0, 0.0, sign(p.z)) : ap.x >= ap.y ? vec3(sign(p.x), 0.0, 0.0) : vec3(0.0, sign(p.y), 0.0);
+    n = dot(n, n) > 1e-8 ? normalize(n) : fa;
+    // which face, and where on it (opposite faces add up to 7)
+    float num; vec2 f; vec3 tu, tv;
+    if (abs(fa.z) > 0.5) { num = fa.z > 0.0 ? 1.0 : 6.0; f = p.xy / hh; tu = vec3(1.0, 0.0, 0.0); tv = vec3(0.0, 1.0, 0.0); }
+    else if (abs(fa.x) > 0.5) { num = fa.x > 0.0 ? 2.0 : 5.0; f = p.yz / hh; tu = vec3(0.0, 1.0, 0.0); tv = vec3(0.0, 0.0, 1.0); }
+    else { num = fa.y > 0.0 ? 3.0 : 4.0; f = p.xz / hh; tu = vec3(1.0, 0.0, 0.0); tv = vec3(0.0, 0.0, 1.0); }
+    float pr = 0.19, pd = pipD(f, num);
+    float aa = 1.2 / max(1.0, uPx * hh);
+    float pip = 1.0 - smoothstep(pr - aa, pr + aa, pd);
+    if (pip > 0.0) {   // a cone-shaped dimple: its walls face the pip's middle
+        vec2 v = f - pipC(f, num);
+        n = normalize(n - (tu * v.x + tv * v.y) * 2.2 * pip);
+    }
+    vec3 nw = normalize(n * uRot);
+    vec3 Pw = uSelfPos.xyz + (p * uRot) * uSelfPos.w;
+    gZ = Pw.z;
+    float vis = shadowVis(Pw + nw * 0.5);
+    float ndl = max(dot(nw, uL), 0.0) * vis;
+    vec3 base = mix(uA, uB, pip);
+    // light plastic glows a little from inside (subsurface), so the shaded sides aren't dull
+    vec3 col = base * (0.34 + 0.6 * ndl) + uA * (1.0 - pip) * 0.10 * (0.5 + 0.5 * vis);
+    col *= mix(1.0, 0.55, pip * smoothstep(0.0, pr, pr - pd));   // a bit darker deep in the dimple
+    vec3 refl = reflect(D0, nw);
+    float F = 0.04 + 0.96 * pow(1.0 - max(-nw.z, 0.0), 5.0);
+    float rl = max(dot(refl, uL), 0.0);
+    col = col * (1.0 - F) + env(refl, vis) * F * 0.9 + vec3(pow(rl, 160.0) * 1.8 + pow(rl, 20.0) * 0.1) * vis;
+    return vec4(col, alpha);
+}
+
 void main(){
     vec2 uv = vUV;
     float r2 = dot(uv, uv);
+    if (uMode > 7.5) {   // a die
+        if (dot(uv, uv) > 1.0) discard;
+        vec4 dc = shadeDie(uv);
+        if (dc.a <= 0.0) discard;
+        gl_FragColor = vec4(dc.rgb * (1.0 - 0.85 * uSink) * dc.a, dc.a);
+        SET_DEPTH(gZ);
+        return;
+    }
     if (uMode > 6.5) {   // the felt: shadows + contact darkening
         vec2 w = vWorld;
         if (w.x < uRail || w.y < uRail || w.x > uRes.x - uRail || w.y > uRes.y - uRail) discard;
@@ -1612,9 +1877,10 @@ void main(){
         for (int i = 0; i < 16; i++){
             if (float(i) >= uCount) break;
             vec4 o = uObj[i];
-            if (uObjB[i].x < 0.5) {
+            if (uObjB[i].x < 0.5 || uObjB[i].x > 1.5) {
+                float rad = uObjB[i].x > 1.5 ? (uObjB[i].z + uObjB[i].w) * 1.15 : o.w;
                 vec3 d = o.xyz - P; float dd = dot(d, d);
-                ao += (o.w * o.w / dd) * clamp((P.z - o.z) / sqrt(dd), 0.0, 1.0);
+                ao += (rad * rad / dd) * clamp((P.z - o.z) / sqrt(dd), 0.0, 1.0);
             } else {
                 float rr0 = length(P.xy - o.xy);
                 ao += 0.5 * (1.0 - smoothstep(o.w * 0.85, o.w * 1.12, rr0)) * (1.0 - smoothstep(0.0, o.w * 0.4, P.z - o.z));
@@ -1784,8 +2050,9 @@ function renderToys() {
     const objA = new Float32Array(64), objB = new Float32Array(64), objC = new Float32Array(64);
     bodies.forEach((b, i) => {
         objA.set([b.x, b.y, b.z, b.r], i * 4);
-        objC.set([b.ax[0], b.ax[1], b.ax[2], b.t], i * 4);
         const glass = b.look.mode === 4 || b.look.mode === 5;
+        if (b.kind === 'die') { objC.set(b.q, i * 4); objB.set([2, 0.95, b.h - b.rr, b.rr], i * 4); return; }
+        objC.set([b.ax[0], b.ax[1], b.ax[2], b.t], i * 4);
         objB.set([b.kind === 'coin' ? 1 : 0, glass ? 0.55 : 0.92, 0, 0], i * 4);
     });
     gl.uniform4fv(U.uObj, objA); gl.uniform4fv(U.uObjB, objB); gl.uniform4fv(U.uObjC, objC);
@@ -1819,13 +2086,13 @@ function renderToys() {
 function drawToy(b, x, y, s, sink, self) {
         const L = b.look;
         gl.uniform1f(U.uMode, L.mode);
-        gl.uniform1f(U.uStyle, L.style || 0);
+        gl.uniform1f(U.uStyle, b.kind === 'die' ? b.rr : L.style || 0);
         gl.uniform1f(U.uSink, sink);
         gl.uniform2f(U.uCenter, x, y);
         gl.uniform2f(U.uSize, b.r * s, b.r * s);
         gl.uniform1f(U.uSelf, self);
         gl.uniform4f(U.uSelfPos, x, y, b.z, b.r);
-        gl.uniform1f(U.uSelfT, b.t);
+        gl.uniform1f(U.uSelfT, b.kind === 'die' ? b.h - b.rr : b.t);
         gl.uniform1f(U.uPx, b.r * s * RES.applied);
         gl.uniform1f(U.uSeed, b.seed);
         gl.uniform3fv(U.uA, L.a); gl.uniform3fv(U.uB, L.b || L.a); gl.uniform3fv(U.uC, L.c || L.a);
@@ -1866,7 +2133,8 @@ function drawParticles() {
 const pointers = new Map();
 const DRAG_THRESHOLD = 14;
 function clampTarget(b, x, y) {
-    return [Math.max(RAIL + b.r, Math.min(W - RAIL - b.r, x)), Math.max(RAIL + b.r, Math.min(H - RAIL - b.r, y))];
+    const r = rad2D(b);
+    return [Math.max(RAIL + r, Math.min(W - RAIL - r, x)), Math.max(RAIL + r, Math.min(H - RAIL - r, y))];
 }
 
 fxC.addEventListener('pointerdown', (e) => {
@@ -1876,7 +2144,7 @@ fxC.addEventListener('pointerdown', (e) => {
     for (const b of bodies) {   // pick the one closest to the glass under the finger
         if (b.held) continue;
         const d = Math.hypot(b.x - x, b.y - y);
-        if (d < b.r * scaleOf(b) * 1.1 + 6) {
+        if (d < rad2D(b) * scaleOf(b) * 1.1 + 6) {
             const key = b.z - ext(b);
             if (key < best) { best = key; hit = b; }
         }
@@ -1966,6 +2234,11 @@ function endPointer(e) {
             const k = s > max ? max / s : 1;
             b.vx = st.vx * k; b.vy = st.vy * k;
             if (rolled) { b.wx = b.vy / b.r; b.wy = -b.vx / b.r; }   // keeps rolling the way it was going
+        }
+        if (b.kind === 'die' && !planar) {   // let go of a die and it tumbles, like a throw
+            const k = 0.5 / b.h, rnd = () => (Math.random() - 0.5) * 14;
+            b.wx = b.vy * k + rnd(); b.wy = -b.vx * k + rnd(); b.wz = rnd() * 0.5;
+            b.asleep = false; b.slow = 0;
         }
     } else if (!st.moved && st.pops === 0) {
         spawnFirework(e.clientX, e.clientY);
@@ -2100,6 +2373,7 @@ const sliders = {
     feltGrip: v => v === 0 ? '0 · frictionless' : v < 20 ? `${v} · slick` : v > 70 ? `${v} · sticky` : `${v}`,
     coinGrip: v => v === 0 ? '0 · ice' : `${v}`,
     toyGrip: v => v === 0 ? 'Off' : `${v}`,
+    wallBounce: v => v === 0 ? '0 · dead' : `${v}%`,
 };
 function refreshMenu() {
     for (const k in sliders) {
@@ -2120,10 +2394,23 @@ function refreshAxes() {
     const fx = document.getElementById('flip-x'), fy = document.getElementById('flip-y');
     if (!fx) return;
     fx.classList.toggle('on', !!S.flipX); fy.classList.toggle('on', !!S.flipY);
-    document.getElementById('v-axes').innerText = folded ? 'tablet fold detected' : '';
+    document.getElementById('flip-auto').classList.toggle('on', !!S.autoFold);
+    document.getElementById('v-axes').innerText = !S.autoFold ? 'set by hand' : folded ? 'tablet fold detected' : 'auto';
 }
-document.getElementById('flip-x').addEventListener('click', () => { S.flipX = !S.flipX; baseInit = false; refreshAxes(); saveSettings(); });
-document.getElementById('flip-y').addEventListener('click', () => { S.flipY = !S.flipY; baseInit = false; refreshAxes(); saveSettings(); });
+// Pressing a Flip switches Auto off. Whatever Auto was doing is kept (baked into the manual flips),
+// so the press changes exactly the one direction you asked for.
+function flipByHand(axis) {
+    if (S.autoFold && folded) S.flipY = !S.flipY;
+    S.autoFold = false;
+    if (axis === 'x') S.flipX = !S.flipX; else S.flipY = !S.flipY;
+    baseInit = false; refreshAxes(); saveSettings();
+}
+document.getElementById('flip-x').addEventListener('click', () => flipByHand('x'));
+document.getElementById('flip-y').addEventListener('click', () => flipByHand('y'));
+document.getElementById('flip-auto').addEventListener('click', () => {   // back to automatic: manual flips reset
+    S.autoFold = true; S.flipX = false; S.flipY = false;
+    baseInit = false; refreshAxes(); saveSettings();
+});
 refreshAxes();
 menu.querySelectorAll('.seg button[data-mode]').forEach(btn => btn.addEventListener('click', () => {
     setMode(btn.dataset.mode === 'planar'); refreshMenu(); saveSettings();
@@ -2144,6 +2431,8 @@ function enterFullscreen() {
 // Android/Chrome only allows locking the rotation while the page is full screen (or installed).
 // Lock to whatever way the phone is held right now, so tilting it to play never flips the screen.
 function lockOrientation() {
+    // Keyboard Lock: with Esc captured, leaving full screen takes holding Esc instead of one tap
+    if (fsElement() && navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(['Escape']).catch(() => {});
     const o = screen.orientation;
     if (!o || !o.lock || !fsElement()) return;
     o.lock(o.type || 'portrait-primary').catch(() => {});
@@ -2167,7 +2456,7 @@ fsBtn.addEventListener('click', async () => {
 });
 
 // testing hook
-window.__toy = { get bubble() { return bubble; }, RES, get grav() { return [gravX, gravY, gravZ]; }, get motion() { return motionState; }, bodies, fallen, hole, S, setGrav: (x, y, z) => { gravX = x; gravY = y; gravZ = z; }, setMode, get D() { return D; } };
+window.__toy = { genContacts, get bubble() { return bubble; }, RES, get grav() { return [gravX, gravY, gravZ]; }, get motion() { return motionState; }, bodies, fallen, hole, S, setGrav: (x, y, z) => { gravX = x; gravY = y; gravZ = z; }, setMode, get D() { return D; } };
 }
 </script>
 </body>
