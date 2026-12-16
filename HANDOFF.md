@@ -2,7 +2,7 @@
 
 A single-file web toy (`index.html`) for a 1-year-old: a phone-sized "box" of marbles and coins on green felt that reacts to tilting and shaking the phone. Goal: calm, tactile, short sessions — not a screen-time hook.
 
-Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v27**. The version shows at the bottom of the ⚙ menu (`APP_VERSION` / `APP_DATE` near the top of the script): **bump them with every change** so it's easy to check which build a device is running.
+Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v28**. The version shows at the bottom of the ⚙ menu (`APP_VERSION` / `APP_DATE` near the top of the script): **bump them with every change** so it's easy to check which build a device is running.
 
 ## Hosting
 
@@ -77,3 +77,7 @@ Headless Chrome via Playwright with SwiftShader WebGL (`--use-gl=angle --use-ang
 
 ## v27
 - App icon: the orange/yellow cat's eye marble on felt, rendered by the game's own shader (120 glass steps instead of 24, light from the upper left). Files in icons/ (512, 192, apple-touch 180, favicon 48); manifest.webmanifest (display: fullscreen, maskable 512: the marble sits inside the safe zone). Render scripts were in /home/claude/icon/ (render3.py + hq.html).
+
+## v28
+- Offline copy (sw.js, registered on https/localhost only): network first with a 4 s timeout, saving every live page load (under one key, with an x-saved-at header) plus manifest/icons. When the network fails, the saved page is served with `window.__offlineCopy = { savedAt }` injected after <head>: the page then shows a badge ("📦 Offline copy · vNN · saved …") and the menu's version line says "offline copy" instead of "live" ("local file" for file://). Tested with a local server stopped and restarted.
+- Sticky full screen: after Play! (or the menu's Full screen), leaving full screen by a swipe is undone on the next finger lift on the game or key press; the menu's "Leave full screen" turns it off.

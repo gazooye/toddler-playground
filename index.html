@@ -67,6 +67,13 @@
     }
     .seg button.on { background: #ffd36b; color: #1b2a20; border-color: #ffd36b; }
     #menu-close { width: 100%; }
+    /* shown whenever the game runs from the saved offline copy (not the live site) */
+    #offline-badge {
+        position: fixed; z-index: 10; left: 50%; bottom: 22px; transform: translateX(-50%);
+        background: rgba(0, 0, 0, 0.55); color: #ffd36b; border: 1px solid rgba(255, 211, 107, 0.5);
+        padding: 6px 12px; border-radius: 12px; font: 600 12px system-ui, sans-serif; white-space: nowrap;
+        pointer-events: none;
+    }
 </style>
 </head>
 <body>
@@ -75,6 +82,7 @@
 <canvas id="gl"></canvas>
 <canvas id="fx"></canvas>
 
+<div id="offline-badge" hidden></div>
 <div id="ui-overlay">
     <div id="hud" class="hud-box">Starting sensors…</div>
     <div class="btns">
@@ -136,7 +144,7 @@
 for (const ev of ['contextmenu', 'selectstart', 'dragstart']) window.addEventListener(ev, (e) => e.preventDefault());
 
 // Bump with every change, so the settings menu shows which version the device is really running.
-const APP_VERSION = 'v27';
+const APP_VERSION = 'v28';
 const APP_DATE = '2026-12-16';
 const DEFAULTS = { mode: 'real', size: 100, gravity: 25, shake: 220, depth: 220, hole: 88, holeX: 0.5, holeY: 0.2, feltGrip: 40, toyGrip: 150, coinGrip: 27, wallBounce: 50, flipX: false, flipY: false, autoFold: true };
 let S = { ...DEFAULTS };
@@ -2419,7 +2427,25 @@ refreshAxes();
 menu.querySelectorAll('.seg button[data-mode]').forEach(btn => btn.addEventListener('click', () => {
     setMode(btn.dataset.mode === 'planar'); refreshMenu(); saveSettings();
 }));
-document.getElementById('app-version').innerText = `Toddler Playground ${APP_VERSION} · ${APP_DATE}`;
+// Offline copy: sw.js serves the live site when it can be reached and the last saved copy when not,
+// marking the saved copy (window.__offlineCopy) so it can say so. Never silent: a badge shows while offline.
+const OFFLINE = window.__offlineCopy || null;
+function savedWhen(t) {
+    if (!t) return '';
+    const d = new Date(t);
+    return ' · saved ' + d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + ', ' +
+        d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+}
+let source = location.protocol === 'file:' ? 'local file' : 'live';
+if (OFFLINE) {
+    source = 'offline copy' + savedWhen(OFFLINE.savedAt);
+    const badge = document.getElementById('offline-badge');
+    badge.innerText = `📦 Offline copy · ${APP_VERSION}${savedWhen(OFFLINE.savedAt)}`;
+    badge.hidden = false;
+}
+document.getElementById('app-version').innerText = `Toddler Playground ${APP_VERSION} · ${APP_DATE} · ${source}`;
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1'))
+    navigator.serviceWorker.register('sw.js').catch(() => {});
 document.getElementById('menu-btn').addEventListener('click', () => { menu.hidden = !menu.hidden; refreshMenu(); });
 document.getElementById('menu-close').addEventListener('click', () => { menu.hidden = true; });
 refreshMenu();
@@ -2448,11 +2474,21 @@ function exitFullscreen() {
 const syncFs = () => { fsToggle.innerText = fsElement() ? 'Leave full screen' : 'Full screen'; setTimeout(resize, 120); };
 document.addEventListener('fullscreenchange', syncFs);
 document.addEventListener('webkitfullscreenchange', syncFs);
-fsToggle.addEventListener('click', () => { if (fsElement()) exitFullscreen(); else enterFullscreen(); });
+// Sticky full screen: after Play!, if something knocks the game out of full screen (an edge swipe),
+// the next tap puts it back. Only the menu's "Leave full screen" turns this off.
+let wantFullscreen = false;
+fsToggle.addEventListener('click', () => {
+    if (fsElement()) { wantFullscreen = false; exitFullscreen(); } else { wantFullscreen = true; enterFullscreen(); }
+});
+// (a page may only go full screen from a tap: for touch that's the finger lifting, not landing)
+const backToFullscreen = () => { if (wantFullscreen && !fsElement()) enterFullscreen(); };
+fxC.addEventListener('pointerup', backToFullscreen);
+window.addEventListener('keydown', backToFullscreen);
 
 const fsBtn = document.getElementById('fullscreen-btn');
 fsBtn.addEventListener('click', async () => {
     requestSensorPermissions();
+    wantFullscreen = true;
     if (!fsElement()) {
         await enterFullscreen();
     }
