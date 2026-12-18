@@ -49,12 +49,19 @@
     #menu b { font-weight: 600; color: #ffe8a3; }
     #menu input[type=range] { width: 100%; height: 32px; accent-color: #ffd36b; }
     #menu .note { font-size: 12px; opacity: 0.7; margin-top: -8px; }
-    #menu-handle {
-        margin: -16px -16px 0; padding: 12px 16px; border-radius: 18px 18px 0 0; cursor: grab;
-        background: rgba(255,255,255,0.07); font: 600 15px system-ui, sans-serif; touch-action: none;
-        display: flex; justify-content: space-between; align-items: baseline;
+    #menu-handle {   /* stays at the top while the panel scrolls */
+        position: sticky; top: -16px; z-index: 2;
+        margin: -16px -16px 0; padding: 8px 10px 8px 16px; border-radius: 18px 18px 0 0; cursor: grab;
+        background: #1d3a2e; font: 600 15px system-ui, sans-serif; touch-action: none;
+        display: flex; align-items: center; gap: 10px;
+        box-shadow: 0 4px 10px rgba(0,0,0,0.25);
     }
-    #menu-handle span { font-weight: 400; font-size: 12px; opacity: 0.6; }
+    #menu-handle span { font-weight: 400; font-size: 12px; opacity: 0.6; flex: 1; }
+    #menu-x {
+        width: 36px; height: 36px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.25);
+        background: rgba(255,255,255,0.08); color: #e8f3ee; font: 400 22px/1 system-ui, sans-serif; cursor: pointer;
+        display: grid; place-items: center; padding: 0;
+    }
     #menu .version { font: 12px monospace; text-align: center; opacity: 0.6; margin-top: -4px; }
     .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
     .pair .row { font-size: 14px !important; min-width: 0; }
@@ -93,7 +100,7 @@
 </div>
 
 <div id="menu" hidden>
-    <div id="menu-handle">⠿ Settings <span>drag to move</span></div>
+    <div id="menu-handle">⠿ Settings <span>drag to move</span><button id="menu-x" aria-label="Close settings">×</button></div>
     <div class="row">
         <span>Mode</span>
         <div class="seg">
@@ -144,9 +151,9 @@
 for (const ev of ['contextmenu', 'selectstart', 'dragstart']) window.addEventListener(ev, (e) => e.preventDefault());
 
 // Bump with every change, so the settings menu shows which version the device is really running.
-const APP_VERSION = 'v29';
+const APP_VERSION = 'v30';
 const APP_DATE = '2026-12-16';
-const DEFAULTS = { mode: 'real', size: 100, gravity: 25, shake: 220, depth: 220, hole: 88, holeX: 0.5, holeY: 0.2, feltGrip: 40, toyGrip: 150, coinGrip: 27, wallBounce: 50, flipX: false, flipY: false, autoFold: true };
+const DEFAULTS = { mode: 'real', size: 100, gravity: 25, shake: 220, depth: 220, hole: 88, holeX: 0.5, holeY: 0.2, feltGrip: 40, toyGrip: 150, coinGrip: 27, wallBounce: 70, flipX: false, flipY: false, autoFold: true };
 let S = { ...DEFAULTS };
 try {
     const saved = localStorage.getItem('toddlerPlayground.v10');
@@ -173,6 +180,7 @@ const CFG = {
     HELD_MASS_FACTOR: 5,    // a dragged toy pushes like it's 5x heavier (never infinitely)
     SOLVER_ITERS: 10,
     DIE_EXTRA_ITERS: 10,
+    CARD_TOPPLE: 10,        // how quickly a card left standing on its edge tips over (rad/s²)
     COIN_FLAT_ZONE: 0.25,   // held within this share of the radius: the coin stays flat
     COIN_EDGE_ZONE: 0.75,   // held beyond this share: it hangs vertically (in between: a matching angle)
     HANG_STIFF: 150,        // how firmly a held coin returns to its hanging angle
@@ -437,7 +445,10 @@ function impactSound(a, b, speed) {
     if (!actx || s < 0.025) return;
     const vol = 0.02 + 0.33 * Math.pow(s, 1.3);
     const coins = (a.kind === 'coin') + (b.kind === 'coin');
-    if (a.kind === 'die' || b.kind === 'die') {   // plastic: a short, dry "tok"
+    if (a.kind === 'card' || b.kind === 'card' || a.kind === 'cardbox' || b.kind === 'cardbox') {   // paper: a soft tap
+        softPuff(vol * 0.35, 2200, 0.035);
+        softTone([[(a.kind === 'cardbox' || b.kind === 'cardbox' ? 520 : 760) * jitter(), 1]], vol * 0.25, 0.04, 1200, 0.002);
+    } else if (a.kind === 'die' || b.kind === 'die') {   // plastic: a short, dry "tok"
         const f = (coins ? 1250 : 820) * jitter();
         softTone([[f, 1], [f * 2.3, 0.25]], vol * 0.7, 0.05 + 0.03 * s, 1500 + 1200 * s, 0.002);
         softPuff(vol * 0.2, 1200, 0.03);
@@ -721,13 +732,23 @@ for (const C of COINS) bodies.push({ kind: 'coin', look: { mode: 6, ...C }, rel:
 // two dice: glossy rounded plastic with black pips (shader mode 8)
 const DICE = [[1.0, 0.80, 0.20], [0.99, 0.64, 0.74]];   // yellow, light pink
 for (const a of DICE) bodies.push({ kind: 'die', look: { mode: 8, a, b: [0.035, 0.035, 0.04] }, rel: 0.85, m: 1.1 });
+// a box of playing cards and (for now) one card: mini-sized (a real card would be four marbles long).
+// size: half-sizes in marble-radius units (z = thickness); rr: rounding of the edges; grip: x Coin/dice grip
+bodies.push({ kind: 'cardbox', look: { mode: 9, a: [0.72, 0.09, 0.10], b: [0.97, 0.95, 0.90], design: 1 },
+    size: [1.25, 1.72, 0.36], rrRel: 0.06, grip: 1.2, m: 1.5 });
+bodies.push({ kind: 'card', look: { mode: 9, a: [0.98, 0.97, 0.94], b: [0.10, 0.25, 0.62], design: 0 },
+    size: [1.15, 1.6, 0.035], rrRel: 0.035, grip: 0.9, m: 0.15 });
+// blocks: rounded rectangular solids (dice, the card box, cards) share one set of collision code
+const isBlock = b => b.kind === 'die' || b.kind === 'cardbox' || b.kind === 'card';
+// toys picked up by a spot and left to hang from it (the rest are lifted by their middle)
+const hangs = b => b.kind === 'coin' || b.kind === 'cardbox' || b.kind === 'card';
 for (const b of bodies) Object.assign(b, {
     r: 0, t: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0,
-    q: b.kind === 'coin' ? (a => [Math.cos(a), 0, 0, Math.sin(a)])(Math.random() * 3) : randomQuat(),
+    q: b.kind === 'coin' || b.kind === 'card' || b.kind === 'cardbox' ? (a => [Math.cos(a), 0, 0, Math.sin(a)])(Math.random() * 3) : randomQuat(),
     held: null, seed: Math.random() * 50, im: 1, ia: 0, ib: 0, ax: [0, 0, 1], onFloor: true, floorJ: 0, h: 0, rr: 0,
 });
 // size of a toy seen from above (picking it up, the bubble, planar mode): a die's bounding sphere is much bigger
-const rad2D = b => b.kind === 'die' ? b.h * 1.25 : b.r;
+const rad2D = b => isBlock(b) ? 0.88 * Math.hypot(b.he[0], b.he[1]) : b.r;
 
 // ---- small 3D helpers ----
 const Z_AXIS = [0, 0, 1];
@@ -743,7 +764,7 @@ const axisOf = q => { const [w, x, y, z] = q; return [2 * (x * z + w * y), 2 * (
 
 // half-size toward the screen (a tilted coin sticks up more than a flat one)
 function ext(b) {
-    if (b.kind === 'die') { const m = mat(b.q); return (b.h - b.rr) * (Math.abs(m[6]) + Math.abs(m[7]) + Math.abs(m[8])) + b.rr; }
+    if (isBlock(b)) { const m = mat(b.q), c = b.hc; return c[0] * Math.abs(m[6]) + c[1] * Math.abs(m[7]) + c[2] * Math.abs(m[8]) + b.rr; }
     if (b.kind !== 'coin') return b.r;
     const az = Math.min(1, Math.abs(b.ax[2]));
     return az * b.t + b.r * Math.sqrt(Math.max(0, 1 - az * az));
@@ -753,9 +774,13 @@ const restZ = b => D - ext(b);
 function setInertia(b) {
     const m = b.m, R = b.r;
     if (b.kind === 'coin') { b.Iz = 0.5 * m * R * R; b.Ixy = 0.25 * m * R * R + m * (2 * b.t) ** 2 / 12; }
-    else if (b.kind === 'die') { b.Iz = b.Ixy = m * (2 * b.h) ** 2 / 6; }   // a cube turns the same about any axis
+    else if (isBlock(b)) {   // a block turns most easily about its longest axis
+        const [x, y, z] = b.he;
+        b.Ib = [3 / (m * (y * y + z * z)), 3 / (m * (x * x + z * z)), 3 / (m * (x * x + y * y))];
+        b.Iz = 1 / b.Ib[2]; b.Ixy = 1 / b.Ib[0];
+    }
     else { b.Iz = b.Ixy = 0.4 * m * R * R; }
-    if (b.held && b.kind !== 'coin') { b.im = 1 / (m * CFG.HELD_MASS_FACTOR); b.ia = 0; b.ib = 0; return; }
+    if (b.held && !hangs(b)) { b.im = 1 / (m * CFG.HELD_MASS_FACTOR); b.ia = 0; b.ib = 0; return; }
     b.im = 1 / m;
     if (planar) { b.ia = 0; b.ib = 1 / b.Iz; }                          // only spin around the screen normal
     else if (b.kind === 'coin') { b.ia = 1 / b.Ixy; b.ib = 1 / b.Iz - 1 / b.Ixy; }   // free to tilt, roll, flip
@@ -763,6 +788,10 @@ function setInertia(b) {
 }
 // inverse inertia (world) times a vector
 function invI(b, x, y, z) {
+    if (b.Ib && !planar && b.ia) {   // blocks: full tensor, in the block's own frame
+        const m = mat(b.q), l = mtv(m, [x, y, z]);
+        return mv(m, [l[0] * b.Ib[0], l[1] * b.Ib[1], l[2] * b.Ib[2]]);
+    }
     const a = planar ? Z_AXIS : b.ax;
     const d = (a[0] * x + a[1] * y + a[2] * z) * b.ib;
     return [b.ia * x + d * a[0], b.ia * y + d * a[1], b.ia * z + d * a[2]];
@@ -782,10 +811,15 @@ function applySize() {
     for (const b of [...bodies, ...fallen]) {
         b.r = R * b.rel;
         b.t = b.kind === 'coin' ? b.r * 0.1 : 0;
-        if (b.kind === 'die') { b.h = R * b.rel; b.rr = b.h * 0.3; b.r = Math.sqrt(3) * (b.h - b.rr) + b.rr; }   // r: bounding sphere
+        if (b.kind === 'die') { b.h = R * b.rel; b.he = [b.h, b.h, b.h]; b.rr = b.h * 0.3; }
+        else if (isBlock(b)) { b.he = b.size.map(v => v * R); b.rr = b.rrRel * R; }
+        if (isBlock(b)) {   // hc: the core that the rounding grows; r: bounding sphere
+            b.hc = b.he.map(v => Math.max(0, v - b.rr));
+            b.r = Math.hypot(b.hc[0], b.hc[1], b.hc[2]) + b.rr;
+        }
         setInertia(b);
     }
-    let maxD = 0; for (const b of bodies) maxD = Math.max(maxD, b.kind === 'coin' ? 2 * b.t : 2 * b.r);
+    let maxD = 0; for (const b of bodies) maxD = Math.max(maxD, b.kind === 'coin' ? 2 * b.t : b.kind === 'card' || b.kind === 'cardbox' ? 2 * b.he[1] : 2 * b.r);
     D = Math.max(2 * R * S.depth / 100, maxD + 2);
     if (planar) for (const b of bodies) { b.z = restZ(b); b.vz = 0; }
     else for (const b of bodies) b.z = Math.min(b.z, restZ(b));
@@ -824,7 +858,7 @@ function pairMu(a, b) {
     const c = (a.kind === 'coin') + (b.kind === 'coin');
     return c === 0 ? MU.mm : c === 1 ? MU.mc : MU.cc;
 }
-const pairE = (a, b) => (a.kind === 'die' || b.kind === 'die') ? BOUNCE.die : (a.kind === 'coin' || b.kind === 'coin') ? BOUNCE.coin : BOUNCE.marble;
+const pairE = (a, b) => (isBlock(a) || isBlock(b)) ? BOUNCE.die : (a.kind === 'coin' || b.kind === 'coin') ? BOUNCE.coin : BOUNCE.marble;
 
 const RIM_N = 12;
 // points around both rims of a coin: offsets from its center, in world space
@@ -997,24 +1031,35 @@ function coinPlanes(C, b) {
     group(C, start);
 }
 
-// ---- dice: a cube with rounded edges = a smaller "core" cube grown by a sphere of radius rr ----
-const DIE_SIGNS = [];
-for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) DIE_SIGNS.push([sx, sy, sz]);
-const DIE_EDGES = [];   // middles of the 12 edges
-for (let a = 0; a < 3; a++) for (const s1 of [-1, 1]) for (const s2 of [-1, 1]) {
-    const v = [0, 0, 0]; v[(a + 1) % 3] = s1; v[(a + 2) % 3] = s2; DIE_EDGES.push(v);
-}
-// centers of the rounded corners (world offsets from the die's center); with edges: also the edge middles
+// ---- blocks (dice, card box, cards): a rectangular "core" (half-sizes hc) grown by a ball of radius rr ----
+const BOX_SIGNS = [];
+for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) BOX_SIGNS.push([sx, sy, sz]);
+// centers of the rounded corners (world offsets from the middle); with edges: also points along the edges,
+// close enough together that another toy's corner can't slip between them
 function dieCorners(d, withEdges) {
-    const m = mat(d.q), hc = d.h - d.rr, out = [];
-    for (const v of DIE_SIGNS) out.push(mv(m, [v[0] * hc, v[1] * hc, v[2] * hc]));
-    if (withEdges) for (const v of DIE_EDGES) out.push(mv(m, [v[0] * hc, v[1] * hc, v[2] * hc]));
+    const m = mat(d.q), c = d.hc, out = [], seen = new Set();
+    for (const v of BOX_SIGNS) {
+        const p = [v[0] * c[0], v[1] * c[1], v[2] * c[2]], key = p.join();
+        if (!seen.has(key)) { seen.add(key); out.push(mv(m, p)); }   // (a card's core is flat: 4 corners, not 8)
+    }
+    if (withEdges) {
+        const sp = Math.max(10, 0.9 * Math.min(d.he[0], d.he[1], d.he[2]));
+        for (let a = 0; a < 3; a++) {
+            const n = Math.ceil(2 * c[a] / sp) - 1, b1 = (a + 1) % 3, b2 = (a + 2) % 3;
+            if (n < 1) continue;
+            for (const s1 of c[b1] > 0 ? [-1, 1] : [0]) for (const s2 of c[b2] > 0 ? [-1, 1] : [0]) for (let k = 1; k <= n; k++) {
+                const v = [0, 0, 0];
+                v[a] = -c[a] + 2 * c[a] * k / (n + 1); v[b1] = s1 * c[b1]; v[b2] = s2 * c[b2];
+                out.push(mv(m, v));
+            }
+        }
+    }
     return out;
 }
-// a ball of `radius` at local point l against the die: normal (local, out of the die), pen, s = touching point on the die
+// a ball of `radius` at local point l against a block: normal (local, out of the block), pen, s = touching point on it
 function roundBoxFeature(d, l, radius) {
-    const hc = d.h - d.rr;
-    const cl = [Math.max(-hc, Math.min(hc, l[0])), Math.max(-hc, Math.min(hc, l[1])), Math.max(-hc, Math.min(hc, l[2]))];
+    const hc = d.hc;
+    const cl = [Math.max(-hc[0], Math.min(hc[0], l[0])), Math.max(-hc[1], Math.min(hc[1], l[1])), Math.max(-hc[2], Math.min(hc[2], l[2]))];
     const ex = l[0] - cl[0], ey = l[1] - cl[1], ez = l[2] - cl[2], dist = Math.hypot(ex, ey, ez);
     if (dist > 1e-6) {
         if (dist >= radius + d.rr + MARGIN) return null;
@@ -1022,9 +1067,9 @@ function roundBoxFeature(d, l, radius) {
         return { n, pen: radius + d.rr - dist, s: [cl[0] + n[0] * d.rr, cl[1] + n[1] * d.rr, cl[2] + n[2] * d.rr] };
     }
     let k = 0, best = -Infinity;   // inside the core: out through the nearest face
-    for (let i = 0; i < 3; i++) { const q = Math.abs(l[i]) - hc; if (q > best) { best = q; k = i; } }
+    for (let i = 0; i < 3; i++) { const q = Math.abs(l[i]) - hc[i]; if (q > best) { best = q; k = i; } }
     const n = [0, 0, 0]; n[k] = l[k] >= 0 ? 1 : -1;
-    const sp = l.slice(); sp[k] = n[k] * (hc + d.rr);
+    const sp = l.slice(); sp[k] = n[k] * (hc[k] + d.rr);
     return { n, pen: radius + d.rr - best, s: sp };
 }
 function dieSphere(C, d, s) {
@@ -1058,7 +1103,7 @@ function dieDie(C, a, b) {
     for (const [P, Q] of [[a, b], [b, a]]) {
         const mq = mat(Q.q);
         // P's rounded corners and edges, plus its inner ball (a backstop against deep overlaps), against Q
-        for (const [p, rad] of [...dieCorners(P, true).map(p => [p, P.rr]), [[0, 0, 0], P.h]]) {
+        for (const [p, rad] of [...dieCorners(P, true).map(p => [p, P.rr]), [[0, 0, 0], Math.min(P.he[0], P.he[1], P.he[2])]]) {
             const f = roundBoxFeature(Q, mtv(mq, [P.x + p[0] - Q.x, P.y + p[1] - Q.y, P.z + p[2] - Q.z]), rad);
             if (!f) continue;
             const n = mv(mq, f.n);   // from Q toward P
@@ -1075,7 +1120,7 @@ function diePlanes(C, b) {
         [-1, 0, 0, p => b.x + p[0] - (W - RAIL), MU.wall, BOUNCE.wall, 'wall'],
         [0, 1, 0, p => RAIL - (b.y + p[1]), MU.wall, BOUNCE.wall, 'wall'],
         [0, -1, 0, p => b.y + p[1] - (H - RAIL), MU.wall, BOUNCE.wall, 'wall'],
-        [0, 0, -1, p => b.z + p[2] - D, S.coinGrip / 100 * 1.2, BOUNCE.dieFelt, 'floor'],   // Coin & dice grip
+        [0, 0, -1, p => b.z + p[2] - D, S.coinGrip / 100 * (b.grip || 1.2), BOUNCE.dieFelt, 'floor'],   // Coin & dice grip
         [0, 0, 1, p => -(b.z + p[2]), MU.glass, BOUNCE.glass, 'lid'],
     ];
     for (const [nx, ny, nz, penOf, mu, e, type] of planes) {
@@ -1120,7 +1165,7 @@ function genContacts() {
                 addC(C, null, b, -dx / d, -dy / d, 0, null, [dx / d * br, dy / d * br, 0], d + br - bubble.r, 0, CFG.BUBBLE_BOUNCE, 'bubble').w = 0.25;
         }
         if (b.kind === 'coin' && !planar) { coinPlanes(C, b); continue; }
-        if (b.kind === 'die' && !planar) { diePlanes(C, b); continue; }
+        if (isBlock(b) && !planar) { diePlanes(C, b); continue; }
         const r = rad2D(b);
         if (b.x - r < RAIL + MARGIN) addC(C, null, b, 1, 0, 0, null, [-r, 0, 0], RAIL - (b.x - r), MU.wall, BOUNCE.wall, 'wall');
         if (b.x + r > W - RAIL - MARGIN) addC(C, null, b, -1, 0, 0, null, [r, 0, 0], b.x + r - (W - RAIL), MU.wall, BOUNCE.wall, 'wall');
@@ -1154,9 +1199,9 @@ function genContacts() {
                 if (d2 >= (rs + MARGIN) * (rs + MARGIN)) continue;
                 const d = Math.sqrt(d2), nx = d > 1e-6 ? dx / d : 1, ny = d > 1e-6 ? dy / d : 0;
                 addC(C, a, b, nx, ny, 0, [nx * ra, ny * ra, 0], [-nx * rb, -ny * rb, 0], rs - d, pairMu(a, b), pairE(a, b), 'pair');
-            } else if (a.kind === 'die' || b.kind === 'die') {
-                const d = a.kind === 'die' ? a : b, o = d === a ? b : a;
-                if (o.kind === 'die') dieDie(C, a, b);
+            } else if (isBlock(a) || isBlock(b)) {
+                const d = isBlock(a) ? a : b, o = d === a ? b : a;
+                if (isBlock(o)) dieDie(C, a, b);
                 else if (o.kind === 'marble') dieSphere(C, d, o);
                 else dieCoin(C, d, o);
             } else if (a.kind === 'marble' && b.kind === 'marble') {
@@ -1249,7 +1294,10 @@ function solve(C, h, aMag, joints) {
         const vn = rv[0] * c.nx + rv[1] * c.ny + rv[2] * c.nz;
         c.kn = effMass(c.A, c.rA, c.nx, c.ny, c.nz) + effMass(c.B, c.rB, c.nx, c.ny, c.nz);
         const hits = vn < -quiet && vn * h < c.pen;   // will really collide this step
-        if (hits) { c.bias = -c.e * vn; playContactSound(c, -vn); }
+        if (hits) {
+            c.bias = -c.e * vn; playContactSound(c, -vn);
+            if (c.type === 'wall' && c.B && c.B.kind === 'marble' && !c.B.held) c.B.cushion = true;
+        }
         else c.bias = c.pen < 0 ? c.pen / h : 0;      // small gap: only stop it from closing past touching
     }
     const grip = S.toyGrip / 1000;
@@ -1262,7 +1310,7 @@ function solve(C, h, aMag, joints) {
     }
     // dice touch through corners far from their middle, which needs more passes to settle the forces
     // (too few and they slide on slopes they should grip); the extra passes only visit dice contacts
-    for (const c of C) c.die = (c.A && c.A.kind === 'die') || (c.B && c.B.kind === 'die');
+    for (const c of C) c.die = (c.A && isBlock(c.A)) || (c.B && isBlock(c.B));
     const hasDie = C.some(c => c.die);
     for (let it = 0; it < CFG.SOLVER_ITERS + (hasDie ? CFG.DIE_EXTRA_ITERS : 0); it++) {
         const extra = it >= CFG.SOLVER_ITERS;
@@ -1324,7 +1372,7 @@ function project(iters) {
         if (planar) for (const b of bodies) b.z = restZ(b);
     }
 }
-function settle(n) { for (const b of bodies) if (!(b.held && b.kind !== 'coin')) b.im = 1 / b.m; project(n); }
+function settle(n) { for (const b of bodies) if (!(b.held && !hangs(b))) b.im = 1 / b.m; project(n); }
 
 // =====================================================================
 //  STEP
@@ -1360,7 +1408,7 @@ function step(h) {
 
     for (const b of bodies) {
         b.px = b.x; b.py = b.y; b.pz = b.z; b.floorJ = 0; b.supJ = 0;
-        if (b.held && b.kind === 'coin') {
+        if (b.held && hangs(b)) {
             const m = mat(b.q), r = mv(m, b.held.local);
             const px = b.x + r[0], py = b.y + r[1], pz = b.z + r[2];
             // Realistic: the grabbed spot goes up near the glass and the coin hangs from it. How far it hangs
@@ -1370,12 +1418,16 @@ function step(h) {
             if (!planar) {
                 // three zones: near the middle -> flat, near the edge -> hanging straight down,
                 // in between -> an angle that grows steadily with the distance from the middle
+                // (a card or its box: "the edge" is where the line from the middle through the finger leaves it)
                 const L = b.held.local, d = Math.hypot(L[0], L[1]);
-                const f = Math.min(1, Math.max(0, (d / b.r - CFG.COIN_FLAT_ZONE) / (CFG.COIN_EDGE_ZONE - CFG.COIN_FLAT_ZONE)));
+                const edge = b.kind === 'coin' ? b.r : d < 1e-6 ? b.he[0]
+                    : Math.min(b.he[0] / Math.max(1e-6, Math.abs(L[0]) / d), b.he[1] / Math.max(1e-6, Math.abs(L[1]) / d));
+                const thick = b.kind === 'coin' ? b.t : b.he[2];
+                const f = Math.min(1, Math.max(0, (d / edge - CFG.COIN_FLAT_ZONE) / (CFG.COIN_EDGE_ZONE - CFG.COIN_FLAT_ZONE)));
                 const th = f * Math.PI / 2 * 0.97;   // just short of vertical, so it always hangs toward the same side
                 // hold the spot low enough that the part of the coin beyond the finger, which tilts up,
                 // stays clear of the glass (otherwise the glass would stop the tilt)
-                tz = b.t + 8 + (b.r - d) * Math.sin(th);
+                tz = thick + 8 + (edge - d) * Math.sin(th);
                 const g = mv(m, [L[0], L[1], 0]), gl = Math.hypot(g[0], g[1]);
                 const hx = gl > 1e-6 ? g[0] / gl : 1, hy = gl > 1e-6 ? g[1] / gl : 0;
                 // tilt toward the grabbed side, so that side is the one held up
@@ -1456,6 +1508,13 @@ function step(h) {
     const C = genContacts();
     MARGIN = 0;
     solve(C, h, Math.hypot(ax, ay, az), joints);
+    // Billiard cushions: a cushion's nose sits above a ball's middle, so the hit also reverses the ball's spin.
+    // A plain upright wall doesn't, and the felt would then eat the bounce (the ball still spins toward
+    // the wall). So a marble that hits a side leaves it rolling the way it bounced.
+    for (const b of bodies) if (b.cushion) {
+        b.cushion = false;
+        if (!planar && b.onFloor) { b.wx = b.vy / b.r; b.wy = -b.vx / b.r; }
+    }
 
     // rolling resistance / spin loss on the felt (realistic)
     if (!planar) {
@@ -1463,7 +1522,18 @@ function step(h) {
             b.onFloor = b.floorJ > 0;
             if (b.held || b.supJ <= 0) continue;
             if (b.kind === 'coin') { const k = Math.exp(-h * 0.4); b.wx *= k; b.wy *= k; b.wz *= k; continue; }
-            if (b.kind === 'die') { const k = Math.exp(-h * (b.onFloor ? 1.2 : 0.4)); b.wx *= k; b.wy *= k; b.wz *= k; continue; }
+            if (isBlock(b)) {
+                const k = Math.exp(-h * (b.onFloor ? 1.2 : 0.4)); b.wx *= k; b.wy *= k; b.wz *= k;
+                // a card standing on its edge would balance forever on our perfectly round edge; real cards
+                // are never quite flat, so it tips over (the way it already leans)
+                if (b.kind === 'card' && b.onFloor && Math.abs(b.ax[2]) < 0.6) {
+                    const kx = b.ax[1], ky = -b.ax[0], l = Math.hypot(kx, ky) || 1;
+                    const sgn = b.ax[2] > 0.005 ? 1 : b.ax[2] < -0.005 ? -1 : (b.seed % 2 < 1 ? 1 : -1);
+                    b.wx += kx / l * sgn * CFG.CARD_TOPPLE * h; b.wy += ky / l * sgn * CFG.CARD_TOPPLE * h;
+                    b.asleep = false; b.slow = 0;
+                }
+                continue;
+            }
             const Nf = b.floorJ * b.im / h;                              // pressed onto the felt
             // felt: rolling resistance (Felt grip setting) and the tilt below which a resting marble stays put
             const rr = S.feltGrip / 1000, stick = rr * 1.25;
@@ -1484,7 +1554,7 @@ function step(h) {
         const nz = z + 0.5 * h * (oz * w + ox * y - oy * x);
         const l = Math.hypot(nw, nx, ny, nz) || 1;
         b.q = [nw / l, nx / l, ny / l, nz / l];
-        if (b.kind === 'coin') { if (planar) b.ax = [0, 0, 1]; else b.ax = axisOf(b.q); }
+        if (b.kind === 'coin' || isBlock(b)) { if (planar) b.ax = [0, 0, 1]; else b.ax = axisOf(b.q); }
         b.qx = b.x; b.qy = b.y; b.qz = b.z;
     }
 
@@ -1493,7 +1563,7 @@ function step(h) {
     if (hole.r > 0) for (const b of bodies.slice()) if (!b.held && hasFallen(b)) dropIntoHole(b);
 
     for (const b of bodies) {
-        if (b.held && b.kind !== 'coin') { b.vx = (b.x - b.px) / h; b.vy = (b.y - b.py) / h; b.vz = (b.z - b.pz) / h; continue; }
+        if (b.held && !hangs(b)) { b.vx = (b.x - b.px) / h; b.vy = (b.y - b.py) / h; b.vz = (b.z - b.pz) / h; continue; }
         const cx = b.x - b.qx, cy = b.y - b.qy, cz = b.z - b.qz, c = Math.hypot(cx, cy, cz);
         if (c > 1e-4) {   // pushed against our motion: drop that part of the velocity
             const ux = cx / c, uy = cy / c, uz = cz / c, along = b.vx * ux + b.vy * uy + b.vz * uz;
@@ -1603,6 +1673,8 @@ uniform float uStyle, uTime;   // aventurine flavour (0 sparkly, 1 rough); secon
 uniform vec2 uRes;
 uniform vec3 uA, uB, uC, uTint, uFelt, uL;   // uL: direction toward the light (it comes from "up")
 uniform mat3 uRot;  // world -> object
+uniform vec4 uBox;  // card / card box: half-sizes and edge rounding, in units of the bounding radius
+uniform float uDesign;   // 0 the card, 1 its box
 const vec3 D0 = vec3(0.0, 0.0, 1.0);   // view ray (into the screen)
 
 float hash13(vec3 p){ p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
@@ -1635,13 +1707,27 @@ float shadowVis(vec3 P){
                 float w = max(1.5, t * 0.05);
                 occ = 1.0 - smoothstep(o.w - w, o.w + w, d);
             }
-        } else if (ob.x > 1.5) {   // die: how deep the ray passes through the rounded cube (3 samples)
+        } else if (ob.x > 1.5 && ob.x < 2.5) {   // die: how deep the ray passes through the rounded cube (3 samples)
             vec3 oc = o.xyz - P;
             float t = dot(oc, uL);
             if (t > 0.0) {
                 float w = max(1.5, t * 0.05), dm = 1e9;
                 for (int k = 0; k < 3; k++)
                     dm = min(dm, sdRB(qInv(uObjC[i], P + uL * (t + (float(k) - 1.0) * ob.z * 0.8) - o.xyz), ob.z, ob.w));
+                occ = 1.0 - smoothstep(-w, w, dm);
+            }
+        } else if (ob.x > 2.5) {   // card / box: where the ray crosses the box, how far inside
+            vec3 he = ob.yzw;
+            vec3 lp = qInv(uObjC[i], P - o.xyz), ld = qInv(uObjC[i], uL);
+            ld += vec3(1e-5);
+            float w = max(1.5, dot(o.xyz - P, uL) * 0.05);
+            vec3 E = he + vec3(w);
+            vec3 t1 = (-E - lp) / ld, t2 = (E - lp) / ld;
+            vec3 tn = min(t1, t2), tf = max(t1, t2);
+            float a0 = max(max(tn.x, tn.y), max(tn.z, 0.0)), a1 = min(min(tf.x, tf.y), tf.z);
+            if (a1 > a0) {
+                vec3 q = abs(lp + ld * (0.5 * (a0 + a1))) - he;
+                float dm = length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
                 occ = 1.0 - smoothstep(-w, w, dm);
             }
         } else {
@@ -1654,7 +1740,7 @@ float shadowVis(vec3 P){
                 occ = 1.0 - smoothstep(o.w - w, o.w + w, d);
             }
         }
-        v *= 1.0 - occ * ob.y;
+        v *= 1.0 - occ * (ob.x > 2.5 ? 0.97 : ob.y);
     }
     return v;
 }
@@ -1869,9 +1955,123 @@ vec4 shadeDie(vec2 uv){
     return vec4(col, alpha);
 }
 
+// ---- the card and its box ----
+float dot2(vec2 v){ return dot(v, v); }
+float sdHeart(vec2 p){   // tip at the origin, pointing down (y up), about 1 tall
+    p.x = abs(p.x);
+    if (p.y + p.x > 1.0) return sqrt(dot2(p - vec2(0.25, 0.75))) - sqrt(2.0) / 4.0;
+    return sqrt(min(dot2(p - vec2(0.0, 1.0)), dot2(p - 0.5 * max(p.x + p.y, 0.0)))) * sign(p.x - p.y);
+}
+float sdSeg(vec2 p, vec2 a, vec2 b){ vec2 pa = p - a, ba = b - a; return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)); }
+float sdLetterA(vec2 p){   // y down, about 1 tall
+    return min(min(sdSeg(p, vec2(-0.36, 0.5), vec2(0.0, -0.5)), sdSeg(p, vec2(0.0, -0.5), vec2(0.36, 0.5))),
+               sdSeg(p, vec2(-0.2, 0.12), vec2(0.2, 0.12)));
+}
+// rounded rectangle (corner radius cr) with thickness 2 hz and edges rounded by re
+float sdCard(vec3 p, vec3 he, float cr, float re){
+    vec2 q2 = abs(p.xy) - (he.xy - vec2(cr));
+    float d2 = length(max(q2, 0.0)) + min(max(q2.x, q2.y), 0.0) - cr;
+    vec2 w = vec2(d2 + re, abs(p.z) - he.z + re);
+    return length(max(w, 0.0)) + min(max(w.x, w.y), 0.0) - re;
+}
+float cardSD(vec3 p){
+    float cr = uDesign > 0.5 ? uBox.w * 1.2 : uBox.x * 0.12;   // cards have round corners, the box nearly square ones
+    return sdCard(p, uBox.xyz, cr, uBox.w);
+}
+// what's printed at point f (local, in half-widths) on the face looking at the viewer when lying flat
+vec3 cardFace(vec2 p, bool front){
+    vec2 he = uBox.xy;
+    vec3 white = uA, ink = vec3(0.80, 0.07, 0.10);
+    float px = 1.0 / max(1.0, uPx);
+    if (!front) {   // the back: white border, blue lattice
+        vec2 q = abs(p) - (he - vec2(he.x * 0.12));
+        if (max(q.x, q.y) > 0.0) return white;
+        vec2 g = p / he.x * 7.0;
+        float lat = abs(sin((g.x + g.y) * 1.6)) * abs(sin((g.x - g.y) * 1.6));
+        vec3 blue = uB;
+        float inner = smoothstep(-px * 2.0, 0.0, max(q.x, q.y) + he.x * 0.035);
+        return mix(mix(blue * 0.75, blue * 1.35 + 0.08, smoothstep(0.35, 0.55, lat)), white, inner * 0.6);
+    }
+    // the ace of hearts: a big heart in the middle, "A" and a small heart in two corners
+    float s = he.x * 0.62;
+    float hd = sdHeart(vec2(p.x, -p.y + s * 0.5) / s) * s;
+    vec2 c = vec2(-he.x * 0.72, -he.y * 0.78);
+    vec2 pc = p.x * p.y > 0.0 && p.y > 0.0 ? -p : p;   // the bottom-right corner is the top-left upside down
+    float la = (sdLetterA((pc - c) / (he.x * 0.22)) - 0.09) * he.x * 0.22;
+    vec2 hc = c + vec2(0.0, he.y * 0.2);
+    float sh = sdHeart(vec2(pc.x - hc.x, -(pc.y - hc.y) + he.x * 0.07) / (he.x * 0.15)) * he.x * 0.15;
+    float d = min(hd, min(la, sh));
+    return mix(white, ink, 1.0 - smoothstep(-px, px, d));
+}
+vec3 boxFace(vec3 p, vec3 n){
+    vec3 red = uA, cream = uB;
+    vec2 he; vec2 f;
+    if (abs(n.z) > 0.6) { f = p.xy; he = uBox.xy; }
+    else if (abs(n.x) > 0.6) { f = p.yz; he = uBox.yz; }
+    else { f = p.xz; he = uBox.xz; }
+    float px = 1.0 / max(1.0, uPx);
+    vec2 q = abs(f) - he * 0.86;
+    float frame = abs(max(q.x, q.y) + he.x * 0.02) - min(he.x, he.y) * 0.025;   // a thin cream frame
+    vec3 col = mix(red, cream, 1.0 - smoothstep(-px, px, frame));
+    if (abs(n.z) > 0.6) {   // the big faces: a cream oval with a red heart
+        float ov = length(f / vec2(he.x * 0.55, he.y * 0.42)) - 1.0;
+        col = mix(col, cream, 1.0 - smoothstep(-px, px, ov * min(he.x * 0.55, he.y * 0.42)));
+        float s = he.x * 0.5;
+        float hd = sdHeart(vec2(f.x, -f.y + s * 0.5) / s) * s;
+        col = mix(col, red, 1.0 - smoothstep(-px, px, hd));
+        float fl = abs(f.y + he.y * 0.80) - px * 1.5;   // the tuck flap's fold line
+        col *= 1.0 - 0.25 * (1.0 - smoothstep(0.0, px * 2.0, fl));
+    }
+    return col;
+}
+vec4 shadeCard(vec2 uv){
+    vec3 o = uRot * vec3(uv, -3.0);
+    vec3 d = uRot * D0;
+    float b = dot(o, d), c = dot(o, o) - 1.0, disc = b * b - c;
+    if (disc < 0.0) return vec4(0.0);
+    float t = -b - sqrt(disc), tEnd = -b + sqrt(disc);
+    float minD = 1e9; vec3 pc = o + d * t; bool hit = false;
+    for (int i = 0; i < 64; i++) {
+        vec3 p = o + d * t;
+        float sd = cardSD(p);
+        if (sd < minD) { minD = sd; pc = p; }
+        if (sd < 0.0008) { hit = true; break; }
+        t += max(sd, 0.0006);
+        if (t > tEnd) break;
+    }
+    float alpha = 1.0;
+    if (!hit) { alpha = clamp(1.0 - minD * uPx, 0.0, 1.0); if (alpha <= 0.0) return vec4(0.0); }
+    vec3 p = pc;
+    vec2 e = vec2(0.0015, 0.0);
+    vec3 n = normalize(vec3(cardSD(p + e.xyy) - cardSD(p - e.xyy), cardSD(p + e.yxy) - cardSD(p - e.yxy), cardSD(p + e.yyx) - cardSD(p - e.yyx)));
+    vec3 base;
+    if (uDesign > 0.5) base = boxFace(p, n);
+    else base = abs(n.z) > 0.5 ? cardFace(p.xy, n.z < 0.0) : uA * 0.92;   // -z faces the viewer when lying face up
+    vec3 nw = normalize(n * uRot);
+    vec3 Pw = uSelfPos.xyz + (p * uRot) * uSelfPos.w;
+    gZ = Pw.z;
+    float vis = shadowVis(Pw + nw * 0.5);
+    float ndl = max(dot(nw, uL), 0.0) * vis;
+    vec3 col = base * (0.36 + 0.62 * ndl);
+    vec3 refl = reflect(D0, nw);
+    float F = (uDesign > 0.5 ? 0.05 : 0.03) + 0.9 * pow(1.0 - max(-nw.z, 0.0), 5.0);
+    float rl = max(dot(refl, uL), 0.0);
+    float gloss = uDesign > 0.5 ? 90.0 : 24.0;   // the box is varnished; card stock is satin
+    col = col * (1.0 - F * 0.5) + env(refl, vis) * F * 0.5 + vec3(pow(rl, gloss) * (uDesign > 0.5 ? 0.3 : 0.12)) * vis;
+    return vec4(col, alpha);
+}
+
 void main(){
     vec2 uv = vUV;
     float r2 = dot(uv, uv);
+    if (uMode > 8.5) {   // the card or its box
+        if (dot(uv, uv) > 1.0) discard;
+        vec4 dc = shadeCard(uv);
+        if (dc.a <= 0.0) discard;
+        gl_FragColor = vec4(dc.rgb * (1.0 - 0.85 * uSink) * dc.a, dc.a);
+        SET_DEPTH(gZ);
+        return;
+    }
     if (uMode > 7.5) {   // a die
         if (dot(uv, uv) > 1.0) discard;
         vec4 dc = shadeDie(uv);
@@ -1889,7 +2089,11 @@ void main(){
         for (int i = 0; i < 16; i++){
             if (float(i) >= uCount) break;
             vec4 o = uObj[i];
-            if (uObjB[i].x < 0.5 || uObjB[i].x > 1.5) {
+            if (uObjB[i].x > 2.5) {
+                vec3 q = abs(qInv(uObjC[i], P - o.xyz)) - uObjB[i].yzw;
+                float dm = length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+                ao += 0.9 * (1.0 - smoothstep(0.0, uObjB[i].w * 0.6 + 4.0, dm));
+            } else if (uObjB[i].x < 0.5 || uObjB[i].x > 1.5) {
                 float rad = uObjB[i].x > 1.5 ? (uObjB[i].z + uObjB[i].w) * 1.15 : o.w;
                 vec3 d = o.xyz - P; float dd = dot(d, d);
                 ao += (rad * rad / dd) * clamp((P.z - o.z) / sqrt(dd), 0.0, 1.0);
@@ -2010,7 +2214,7 @@ let glOK = false, depthOK = false, U = {};
     const loc = gl.getAttribLocation(p, 'aPos');
     gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     for (const n of ['uCenter', 'uSize', 'uRes', 'uMode', 'uPx', 'uSeed', 'uShadow', 'uA', 'uB', 'uC', 'uTint', 'uFelt', 'uRot', 'uL',
-                     'uObj', 'uObjB', 'uObjC', 'uCount', 'uSelf', 'uDepth', 'uRail', 'uSelfT', 'uSelfPos', 'uSink', 'uZRange', 'uStyle', 'uTime'])
+                     'uObj', 'uObjB', 'uObjC', 'uCount', 'uSelf', 'uDepth', 'uRail', 'uSelfT', 'uSelfPos', 'uSink', 'uZRange', 'uStyle', 'uTime', 'uBox', 'uDesign'])
         U[n] = gl.getUniformLocation(p, n);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     glOK = true;
@@ -2064,6 +2268,7 @@ function renderToys() {
         objA.set([b.x, b.y, b.z, b.r], i * 4);
         const glass = b.look.mode === 4 || b.look.mode === 5;
         if (b.kind === 'die') { objC.set(b.q, i * 4); objB.set([2, 0.95, b.h - b.rr, b.rr], i * 4); return; }
+        if (isBlock(b)) { objC.set(b.q, i * 4); objB.set([3, b.he[0], b.he[1], b.he[2]], i * 4); return; }
         objC.set([b.ax[0], b.ax[1], b.ax[2], b.t], i * 4);
         objB.set([b.kind === 'coin' ? 1 : 0, glass ? 0.55 : 0.92, 0, 0], i * 4);
     });
@@ -2109,6 +2314,10 @@ function drawToy(b, x, y, s, sink, self) {
         gl.uniform1f(U.uSeed, b.seed);
         gl.uniform3fv(U.uA, L.a); gl.uniform3fv(U.uB, L.b || L.a); gl.uniform3fv(U.uC, L.c || L.a);
         gl.uniform3fv(U.uTint, L.tint || [1, 1, 1]);
+        if (L.mode === 9) {
+            gl.uniform4f(U.uBox, b.he[0] / b.r, b.he[1] / b.r, b.he[2] / b.r, b.rr / b.r);
+            gl.uniform1f(U.uDesign, L.design);
+        }
         gl.uniformMatrix3fv(U.uRot, false, rotRowMajor(b.q));
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
@@ -2156,7 +2365,12 @@ fxC.addEventListener('pointerdown', (e) => {
     for (const b of bodies) {   // pick the one closest to the glass under the finger
         if (b.held) continue;
         const d = Math.hypot(b.x - x, b.y - y);
-        if (d < rad2D(b) * scaleOf(b) * 1.1 + 6) {
+        let over = d < rad2D(b) * scaleOf(b) * 1.1 + 6;
+        if (over && hangs(b) && b.kind !== 'coin') {   // the rectangle as seen from above (roughly, when tilted)
+            const l = mtv(mat(b.q), [x - b.x, y - b.y, 0]), k = scaleOf(b);
+            over = Math.abs(l[0]) < b.he[0] * k + 8 && Math.abs(l[1]) < b.he[1] * k + 8;
+        }
+        if (over) {
             const key = b.z - ext(b);
             if (key < best) { best = key; hit = b; }
         }
@@ -2164,12 +2378,17 @@ fxC.addEventListener('pointerdown', (e) => {
     if (hit) {
         const [tx, ty] = clampTarget(hit, x, y);
         hit.held = { x: tx, y: ty };
-        if (hit.kind === 'coin') {   // remember where on the coin the finger landed
+        if (hangs(hit)) {   // remember where on the coin / card / box the finger landed
             const a = hit.ax, m = mat(hit.q);
             const pz = Math.abs(a[2]) > 0.15 ? hit.z - (a[0] * (x - hit.x) + a[1] * (y - hit.y)) / a[2] : hit.z;
             const l = mtv(m, [x - hit.x, y - hit.y, pz - hit.z]);
-            const rho = Math.hypot(l[0], l[1]), k = rho > hit.r * 0.92 ? hit.r * 0.92 / rho : 1;
-            hit.held.local = [l[0] * k, l[1] * k, 0];
+            if (hit.kind === 'coin') {
+                const rho = Math.hypot(l[0], l[1]), k = rho > hit.r * 0.92 ? hit.r * 0.92 / rho : 1;
+                hit.held.local = [l[0] * k, l[1] * k, 0];
+            } else {
+                const cx = hit.he[0] * 0.92, cy = hit.he[1] * 0.92;
+                hit.held.local = [Math.max(-cx, Math.min(cx, l[0])), Math.max(-cy, Math.min(cy, l[1])), 0];
+            }
             hit.held.x = x; hit.held.y = y;
             hit.asleep = false;
         }
@@ -2215,7 +2434,7 @@ fxC.addEventListener('pointermove', (e) => {
         hole.y = Math.max(m, Math.min(H - m, y + st.hole.dy));
         for (const b of bodies) b.asleep = false;   // anything now over the hole should notice
     } else if (st.body) {
-        const [tx, ty] = st.body.kind === 'coin'
+        const [tx, ty] = hangs(st.body)
             ? [Math.max(RAIL, Math.min(W - RAIL, x)), Math.max(RAIL, Math.min(H - RAIL, y))]
             : clampTarget(st.body, x, y);
         st.body.held.x = tx; st.body.held.y = ty;
@@ -2241,7 +2460,7 @@ function endPointer(e) {
         const rolled = b.held.roll;
         b.held = null;
         setInertia(b);
-        if (b.kind !== 'coin' && st.moved && performance.now() - st.lt < 80) {   // coins already carry the swing
+        if (!hangs(b) && st.moved && performance.now() - st.lt < 80) {   // hanging toys already carry the swing
             const s = Math.hypot(st.vx, st.vy), max = CFG.MAX_SPEED * 0.9;
             const k = s > max ? max / s : 1;
             b.vx = st.vx * k; b.vy = st.vy * k;
@@ -2448,6 +2667,8 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
     navigator.serviceWorker.register('sw.js').catch(() => {});
 document.getElementById('menu-btn').addEventListener('click', () => { menu.hidden = !menu.hidden; refreshMenu(); });
 document.getElementById('menu-close').addEventListener('click', () => { menu.hidden = true; });
+document.getElementById('menu-x').addEventListener('click', () => { menu.hidden = true; });
+document.getElementById('menu-x').addEventListener('pointerdown', (e) => e.stopPropagation());   // a tap, not a drag
 refreshMenu();
 
 const fsToggle = document.getElementById('fs-toggle');

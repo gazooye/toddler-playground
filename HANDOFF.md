@@ -2,7 +2,7 @@
 
 A single-file web toy (`index.html`) for a 1-year-old: a phone-sized "box" of marbles and coins on green felt that reacts to tilting and shaking the phone. Goal: calm, tactile, short sessions — not a screen-time hook.
 
-Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v29**. The version shows at the bottom of the ⚙ menu (`APP_VERSION` / `APP_DATE` near the top of the script): **bump them with every change** so it's easy to check which build a device is running.
+Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v30**. The version shows at the bottom of the ⚙ menu (`APP_VERSION` / `APP_DATE` near the top of the script): **bump them with every change** so it's easy to check which build a device is running.
 
 ## Hosting
 
@@ -84,3 +84,9 @@ Headless Chrome via Playwright with SwiftShader WebGL (`--use-gl=angle --use-ang
 
 ## v29
 - iPad/iPhone home-screen apps have no full-screen feature (they already fill the screen). v28's sticky full screen retried on every tap there and showed "Full screen isn't available" each time. Now: HAS_FS / isInstalledApp(); the hint is shown at most once and never in an installed app; sticky retry only when the feature exists; the menu button reads "Full screen (already, as an app)" and is disabled.
+
+## v30
+- **Blocks**: dice code generalized to rounded rectangular solids (he = half-sizes, rr = edge rounding, hc = core). Full inertia tensor (b.Ib, used in invI). dieCorners samples edges at spacing max(10, 0.9·min(he)) and dedups flat cores (a card has 4 corners). isBlock(b), hangs(b) (coin, card, cardbox: picked up by a spot and hang from it).
+- **Card box + one card** (kinds cardbox / card, shader mode 9: sdCard rounded rectangle, ace of hearts front (-z face), blue lattice back, red tuck box with cream frame, oval and heart). Mini-sized (card ≈ 2 marble widths long). Lifted with the coin's three zones generalized to rectangles (edge = where the line from the middle through the finger leaves the rectangle). Felt grip = Coin/dice grip × b.grip (card 0.9, box 1.2). A card left standing on its edge topples (CARD_TOPPLE). Shadows: kind 3 in uObjB = [3, hx, hy, hz], slab test in the block frame (keep the kind 3 branch out of the dice branch: ob.x > 1.5 && < 2.5).
+- **Cushions**: a marble hitting a side (contact type wall, hits) leaves it rolling the way it bounced (spin reversed, like a billiard cushion whose nose is above the ball's middle). Measured at Border bounce 100%: rebound 97% and keeps rolling, vs v29 losing about a third to the felt right after the bounce. Default Border bounce 70 (saved settings keep theirs).
+- **Settings**: sticky title bar with a × close button.
