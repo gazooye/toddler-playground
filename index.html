@@ -144,7 +144,7 @@
 for (const ev of ['contextmenu', 'selectstart', 'dragstart']) window.addEventListener(ev, (e) => e.preventDefault());
 
 // Bump with every change, so the settings menu shows which version the device is really running.
-const APP_VERSION = 'v28';
+const APP_VERSION = 'v29';
 const APP_DATE = '2026-12-16';
 const DEFAULTS = { mode: 'real', size: 100, gravity: 25, shake: 220, depth: 220, hole: 88, holeX: 0.5, holeY: 0.2, feltGrip: 40, toyGrip: 150, coinGrip: 27, wallBounce: 50, flipX: false, flipY: false, autoFold: true };
 let S = { ...DEFAULTS };
@@ -2452,10 +2452,20 @@ refreshMenu();
 
 const fsToggle = document.getElementById('fs-toggle');
 const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+// Some browsers have no full screen for pages at all. iPad/iPhone apps added to the home screen don't
+// need it either: they already fill the screen (and Safari gives them no full-screen feature).
+const HAS_FS = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+const isInstalledApp = () => navigator.standalone === true ||
+    matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+let fsHintShown = false;
 function enterFullscreen() {
     const el = document.documentElement;
     const req = el.requestFullscreen || el.webkitRequestFullscreen;
-    if (!req) { hud.innerText = 'Full screen isn’t available here: try “Add to Home screen”'; return Promise.resolve(); }
+    if (!req) {   // say it once, and only in a browser tab (where adding to the home screen would help)
+        if (!fsHintShown && !isInstalledApp()) hud.innerText = 'Full screen isn’t available here: try “Add to Home screen”';
+        fsHintShown = true;
+        return Promise.resolve();
+    }
     return Promise.resolve(req.call(el)).catch(() => {}).then(lockOrientation);
 }
 // Android/Chrome only allows locking the rotation while the page is full screen (or installed).
@@ -2471,7 +2481,7 @@ function exitFullscreen() {
     const ex = document.exitFullscreen || document.webkitExitFullscreen;
     return ex ? Promise.resolve(ex.call(document)).catch(() => {}) : Promise.resolve();
 }
-const syncFs = () => { fsToggle.innerText = fsElement() ? 'Leave full screen' : 'Full screen'; setTimeout(resize, 120); };
+const syncFs = () => { if (HAS_FS) fsToggle.innerText = fsElement() ? 'Leave full screen' : 'Full screen'; setTimeout(resize, 120); };
 document.addEventListener('fullscreenchange', syncFs);
 document.addEventListener('webkitfullscreenchange', syncFs);
 // Sticky full screen: after Play!, if something knocks the game out of full screen (an edge swipe),
@@ -2481,7 +2491,8 @@ fsToggle.addEventListener('click', () => {
     if (fsElement()) { wantFullscreen = false; exitFullscreen(); } else { wantFullscreen = true; enterFullscreen(); }
 });
 // (a page may only go full screen from a tap: for touch that's the finger lifting, not landing)
-const backToFullscreen = () => { if (wantFullscreen && !fsElement()) enterFullscreen(); };
+const backToFullscreen = () => { if (HAS_FS && wantFullscreen && !fsElement()) enterFullscreen(); };
+if (!HAS_FS && isInstalledApp()) { fsToggle.innerText = 'Full screen (already, as an app)'; fsToggle.disabled = true; }
 fxC.addEventListener('pointerup', backToFullscreen);
 window.addEventListener('keydown', backToFullscreen);
 

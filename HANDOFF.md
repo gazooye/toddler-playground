@@ -2,7 +2,7 @@
 
 A single-file web toy (`index.html`) for a 1-year-old: a phone-sized "box" of marbles and coins on green felt that reacts to tilting and shaking the phone. Goal: calm, tactile, short sessions — not a screen-time hook.
 
-Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v28**. The version shows at the bottom of the ⚙ menu (`APP_VERSION` / `APP_DATE` near the top of the script): **bump them with every change** so it's easy to check which build a device is running.
+Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v29**. The version shows at the bottom of the ⚙ menu (`APP_VERSION` / `APP_DATE` near the top of the script): **bump them with every change** so it's easy to check which build a device is running.
 
 ## Hosting
 
@@ -81,3 +81,6 @@ Headless Chrome via Playwright with SwiftShader WebGL (`--use-gl=angle --use-ang
 ## v28
 - Offline copy (sw.js, registered on https/localhost only): network first with a 4 s timeout, saving every live page load (under one key, with an x-saved-at header) plus manifest/icons. When the network fails, the saved page is served with `window.__offlineCopy = { savedAt }` injected after <head>: the page then shows a badge ("📦 Offline copy · vNN · saved …") and the menu's version line says "offline copy" instead of "live" ("local file" for file://). Tested with a local server stopped and restarted.
 - Sticky full screen: after Play! (or the menu's Full screen), leaving full screen by a swipe is undone on the next finger lift on the game or key press; the menu's "Leave full screen" turns it off.
+
+## v29
+- iPad/iPhone home-screen apps have no full-screen feature (they already fill the screen). v28's sticky full screen retried on every tap there and showed "Full screen isn't available" each time. Now: HAS_FS / isInstalledApp(); the hint is shown at most once and never in an installed app; sticky retry only when the feature exists; the menu button reads "Full screen (already, as an app)" and is disabled.
