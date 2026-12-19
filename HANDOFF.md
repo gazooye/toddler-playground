@@ -2,7 +2,9 @@
 
 A single-file web toy (`index.html`) for a 1-year-old: a phone-sized "box" of marbles and coins on green felt that reacts to tilting and shaking the phone. Goal: calm, tactile, short sessions — not a screen-time hook.
 
-Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v30**. The version shows at the bottom of the ⚙ menu (`APP_VERSION` / `APP_DATE` near the top of the script): **bump them with every change** so it's easy to check which build a device is running.
+Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v31**.
+
+**Live at https://gazooye.github.io/toddler-playground/** (GitHub Pages, main / root). The user asked: end every update with this URL and the version to check in ⚙. The version shows at the bottom of the ⚙ menu (`APP_VERSION` / `APP_DATE` near the top of the script): **bump them with every change** so it's easy to check which build a device is running.
 
 ## Hosting
 
@@ -90,3 +92,6 @@ Headless Chrome via Playwright with SwiftShader WebGL (`--use-gl=angle --use-ang
 - **Card box + one card** (kinds cardbox / card, shader mode 9: sdCard rounded rectangle, ace of hearts front (-z face), blue lattice back, red tuck box with cream frame, oval and heart). Mini-sized (card ≈ 2 marble widths long). Lifted with the coin's three zones generalized to rectangles (edge = where the line from the middle through the finger leaves the rectangle). Felt grip = Coin/dice grip × b.grip (card 0.9, box 1.2). A card left standing on its edge topples (CARD_TOPPLE). Shadows: kind 3 in uObjB = [3, hx, hy, hz], slab test in the block frame (keep the kind 3 branch out of the dice branch: ob.x > 1.5 && < 2.5).
 - **Cushions**: a marble hitting a side (contact type wall, hits) leaves it rolling the way it bounced (spin reversed, like a billiard cushion whose nose is above the ball's middle). Measured at Border bounce 100%: rebound 97% and keeps rolling, vs v29 losing about a third to the felt right after the bounce. Default Border bounce 70 (saved settings keep theirs).
 - **Settings**: sticky title bar with a × close button.
+
+## v31
+- Fast toys landed dead on walls/felt (no bounce at any setting; e.g. phone upright, a marble falling onto the bottom border at ~2600 px/s). Cause: contacts were only looked for within MARGIN = 2 px, so a toy moving more than that per step reached the wall with no contact in place; project() then pushed it out and the "pushed against our motion" rule dropped its speed. Fix: MARGIN = 2 + min(fastest speed × h × 1.2, 60) for the solver's contact pass. Measured: 70% → 68% rebound, 100% → back to the starting height.

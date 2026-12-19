@@ -151,7 +151,7 @@
 for (const ev of ['contextmenu', 'selectstart', 'dragstart']) window.addEventListener(ev, (e) => e.preventDefault());
 
 // Bump with every change, so the settings menu shows which version the device is really running.
-const APP_VERSION = 'v30';
+const APP_VERSION = 'v31';
 const APP_DATE = '2026-12-16';
 const DEFAULTS = { mode: 'real', size: 100, gravity: 25, shake: 220, depth: 220, hole: 88, holeX: 0.5, holeY: 0.2, feltGrip: 40, toyGrip: 150, coinGrip: 27, wallBounce: 70, flipX: false, flipY: false, autoFold: true };
 let S = { ...DEFAULTS };
@@ -1504,7 +1504,12 @@ function step(h) {
         if (v > CFG.MAX_SPEED) { const k = CFG.MAX_SPEED / v; b.vx *= k; b.vy *= k; b.vz *= k; }
     }
 
-    MARGIN = 2;
+    // Look ahead as far as the fastest toy travels in this step. A toy that reached a wall (or another toy)
+    // within one step without a contact in place gets pushed back out instead, and that push throws away
+    // its speed: fast toys (a marble falling onto the bottom border with the phone upright) landed dead.
+    let vmax = 0;
+    for (const b of bodies) vmax = Math.max(vmax, Math.hypot(b.vx, b.vy, b.vz));
+    MARGIN = 2 + Math.min(vmax * h * 1.2, 60);
     const C = genContacts();
     MARGIN = 0;
     solve(C, h, Math.hypot(ax, ay, az), joints);
