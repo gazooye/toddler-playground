@@ -62,6 +62,28 @@
         background: rgba(255,255,255,0.08); color: #e8f3ee; font: 400 22px/1 system-ui, sans-serif; cursor: pointer;
         display: grid; place-items: center; padding: 0;
     }
+    #settings-page, #toys-page { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+    #settings-page[hidden], #toys-page[hidden] { display: none; }
+    #toys-open { display: flex; justify-content: space-between; }
+    .toys-top { display: flex; justify-content: space-between; align-items: center; font-size: 14px; }
+    .toys-group { font: 600 13px system-ui, sans-serif; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.7; margin: 6px 0 -6px; }
+    .toy-row { display: grid; grid-template-columns: 26px 1fr 34px 26px 34px 34px; align-items: center; gap: 6px; font-size: 15px; }
+    .toy-row .sw { width: 22px; height: 22px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.3); }
+    .toy-row .sw.sq { border-radius: 5px; }
+    .toy-row b { text-align: center; }
+    .toy-row .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .toy-row button, .toys-top button, .toy-edit button {
+        height: 34px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.08);
+        color: inherit; font: 500 16px system-ui, sans-serif; cursor: pointer; padding: 0 10px;
+    }
+    .toy-row button { padding: 0; }
+    .toy-row button.on { background: rgba(255,255,255,0.25); }
+    .toy-row button:disabled { opacity: 0.3; }
+    .toy-edit { display: grid; gap: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(0,0,0,0.25); font-size: 14px; }
+    .toy-edit label { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .toy-edit input[type=text] { flex: 1; min-width: 0; width: 100%; font: 15px system-ui, sans-serif; padding: 6px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.25); background: rgba(0,0,0,0.25); color: inherit; }
+    .toy-edit input[type=color] { width: 54px; height: 30px; border: none; background: none; padding: 0; }
+    .toy-edit .acts { display: flex; gap: 8px; justify-content: flex-end; }
     #menu .version { font: 12px monospace; text-align: center; opacity: 0.6; margin-top: -4px; }
     .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
     .pair .row { font-size: 14px !important; min-width: 0; }
@@ -100,7 +122,10 @@
 </div>
 
 <div id="menu" hidden>
-    <div id="menu-handle">⠿ Settings <span>drag to move</span><button id="menu-x" aria-label="Close settings">×</button></div>
+    <div id="menu-handle"><b id="menu-title">⠿ Settings</b> <span>drag to move</span><button id="menu-x" aria-label="Close settings">×</button></div>
+    <div id="toys-page" hidden></div>
+    <div id="settings-page">
+    <button id="toys-open" class="btn">Toys in the box <b id="toys-total"></b> ›</button>
     <div class="row">
         <span>Mode</span>
         <div class="seg">
@@ -140,6 +165,7 @@
     <button id="fs-toggle" class="btn">Full screen</button>
     <button id="menu-close" class="btn">Done</button>
     <div id="app-version" class="version"></div>
+    </div>
 </div>
 
 <script>
@@ -151,7 +177,7 @@
 for (const ev of ['contextmenu', 'selectstart', 'dragstart']) window.addEventListener(ev, (e) => e.preventDefault());
 
 // Bump with every change, so the settings menu shows which version the device is really running.
-const APP_VERSION = 'v31';
+const APP_VERSION = 'v32';
 const APP_DATE = '2026-12-16';
 const DEFAULTS = { mode: 'real', size: 100, gravity: 25, shake: 220, depth: 220, hole: 88, holeX: 0.5, holeY: 0.2, feltGrip: 40, toyGrip: 150, coinGrip: 27, wallBounce: 70, flipX: false, flipY: false, autoFold: true };
 let S = { ...DEFAULTS };
@@ -723,30 +749,83 @@ function randomQuat() {
             Math.sqrt(u) * Math.sin(2 * Math.PI * w), Math.sqrt(u) * Math.cos(2 * Math.PI * w)];
 }
 
-const bodies = [];
-for (const L of LOOKS) {
-    const rel = L.shooter ? 1.3 : 0.95 + Math.random() * 0.1;
-    bodies.push({ kind: 'marble', look: L, rel, m: Math.pow(rel, 3) });
+// ---- The catalog: every kind of toy, how many of each are in the box, and your own variants ----
+// A kind = a base type + its look + a size (1 = normal). Built-in kinds can't be changed (copy them to make
+// a variant); variants and all counts are saved. Toys in the box are built from this list.
+const MAX_TOYS = 24;   // (the shader keeps per-toy data for shadows in arrays of this size)
+const BUILTIN_KINDS = [
+    { id: 'cat-orange', type: 'marble', name: 'Orange cat’s eye', look: LOOKS[0], count: 1 },
+    { id: 'cat-blue', type: 'marble', name: 'Blue cat’s eye', look: LOOKS[1], count: 1 },
+    { id: 'swirl-clear', type: 'marble', name: 'Clear swirl', look: LOOKS[2], count: 1 },
+    { id: 'aventurine', type: 'marble', name: 'Blue glitter', look: LOOKS[3], count: 1 },
+    { id: 'stone', type: 'marble', name: 'Green stone', look: LOOKS[4], count: 1 },
+    { id: 'swirl-milky', type: 'marble', name: 'Milky swirl', look: LOOKS[5], count: 1 },
+    { id: 'pearl', type: 'marble', name: 'Pearl', look: LOOKS[6], count: 1 },
+    { id: 'jelly', type: 'marble', name: 'Translucent', look: { mode: 10, a: [1.0, 0.55, 0.18], b: [0.92, 0.22, 0.38] }, count: 1 },
+    { id: 'shooter', type: 'marble', name: 'Big shooter', look: LOOKS[7], size: 1.3, count: 1 },
+    { id: 'gold', type: 'coin', name: 'Gold coin', look: { mode: 6, ...COINS[0] }, count: 1 },
+    { id: 'silver', type: 'coin', name: 'Silver coin', look: { mode: 6, ...COINS[1] }, count: 1 },
+    { id: 'copper', type: 'coin', name: 'Copper coin', look: { mode: 6, ...COINS[2] }, count: 1 },
+    { id: 'die-yellow', type: 'die', name: 'Yellow die', look: { mode: 8, a: [1.0, 0.80, 0.20], b: [0.035, 0.035, 0.04] }, count: 1 },
+    { id: 'die-pink', type: 'die', name: 'Pink die', look: { mode: 8, a: [0.99, 0.64, 0.74], b: [0.035, 0.035, 0.04] }, count: 1 },
+    { id: 'cardbox', type: 'cardbox', name: 'Card box', look: { mode: 9, a: [0.72, 0.09, 0.10], b: [0.97, 0.95, 0.90], design: 1 }, count: 1 },
+    { id: 'card', type: 'card', name: 'Ace of hearts', look: { mode: 9, a: [0.98, 0.97, 0.94], b: [0.10, 0.25, 0.62], design: 0 }, count: 1 },
+];
+const TYPE_INFO = {   // what the menu shows, and the 1-2 colours a variant can change (look key: label)
+    marble: { label: 'Marbles', colors: { a: 'Colour', b: 'Second colour' } },
+    coin: { label: 'Coins', colors: { a: 'Metal' } },
+    die: { label: 'Dice', colors: { a: 'Colour', b: 'Dots' } },
+    cardbox: { label: 'Card boxes', colors: { a: 'Box', b: 'Trim' } },
+    card: { label: 'Cards', colors: { a: 'Paper', b: 'Back' } },
+};
+const TOYS_KEY = 'toddlerPlayground.toys';
+let kinds = BUILTIN_KINDS.map(k => ({ ...k, builtin: true, size: k.size || 1 }));
+try {
+    const saved = JSON.parse(localStorage.getItem(TOYS_KEY) || 'null');
+    if (saved) {
+        for (const v of saved.variants || []) kinds.push({ ...v, builtin: false });
+        for (const k of kinds) if (saved.counts && saved.counts[k.id] !== undefined) k.count = saved.counts[k.id];
+    }
+} catch (e) {}
+function saveKinds() {
+    try {
+        localStorage.setItem(TOYS_KEY, JSON.stringify({
+            variants: kinds.filter(k => !k.builtin).map(({ builtin, ...k }) => k),
+            counts: Object.fromEntries(kinds.map(k => [k.id, k.count])),
+        }));
+    } catch (e) {}
 }
-for (const C of COINS) bodies.push({ kind: 'coin', look: { mode: 6, ...C }, rel: 1.4, m: 1.35 });
-// two dice: glossy rounded plastic with black pips (shader mode 8)
-const DICE = [[1.0, 0.80, 0.20], [0.99, 0.64, 0.74]];   // yellow, light pink
-for (const a of DICE) bodies.push({ kind: 'die', look: { mode: 8, a, b: [0.035, 0.035, 0.04] }, rel: 0.85, m: 1.1 });
-// a box of playing cards and (for now) one card: mini-sized (a real card would be four marbles long).
-// size: half-sizes in marble-radius units (z = thickness); rr: rounding of the edges; grip: x Coin/dice grip
-bodies.push({ kind: 'cardbox', look: { mode: 9, a: [0.72, 0.09, 0.10], b: [0.97, 0.95, 0.90], design: 1 },
-    size: [1.25, 1.72, 0.36], rrRel: 0.06, grip: 1.2, m: 1.5 });
-bodies.push({ kind: 'card', look: { mode: 9, a: [0.98, 0.97, 0.94], b: [0.10, 0.25, 0.62], design: 0 },
-    size: [1.15, 1.6, 0.035], rrRel: 0.035, grip: 0.9, m: 0.15 });
+const kindOf = id => kinds.find(k => k.id === id);
+// a coin's highlight colour follows its metal colour
+const lighter = c => c.map(v => Math.min(1, v * 0.35 + 0.68));
+
+function makeToy(k) {
+    const sz = k.size || 1, look = { ...k.look };
+    if (k.type === 'coin') look.b = lighter(look.a);
+    let b;
+    if (k.type === 'marble') {
+        const rel = (k.id === 'shooter' || look.shooter ? 1 : 0.95 + Math.random() * 0.1) * sz;
+        b = { kind: 'marble', look, rel, m: Math.pow(rel, 3) };
+    } else if (k.type === 'coin') b = { kind: 'coin', look, rel: 1.4 * sz, m: 1.35 * sz ** 3 };
+    else if (k.type === 'die') b = { kind: 'die', look, rel: 0.85 * sz, m: 1.1 * sz ** 3 };
+    // card box / card: half-sizes in marble-radius units (z = thickness); rrRel: edge rounding; grip: x Coin/dice grip
+    else if (k.type === 'cardbox') b = { kind: 'cardbox', look, size: [1.25 * sz, 1.72 * sz, 0.36 * sz], rrRel: 0.06 * sz, grip: 1.2, m: 1.5 * sz ** 3 };
+    else b = { kind: 'card', look, size: [1.15 * sz, 1.6 * sz, 0.035], rrRel: 0.035, grip: 0.9, m: 0.15 * sz * sz };
+    return Object.assign(b, {
+        variant: k.id, sz, r: 0, t: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0,
+        q: b.kind === 'marble' || b.kind === 'die' ? randomQuat() : (a => [Math.cos(a), 0, 0, Math.sin(a)])(Math.random() * 3),
+        held: null, seed: Math.random() * 50, im: 1, ia: 0, ib: 0, ax: [0, 0, 1], onFloor: true, floorJ: 0, h: 0, rr: 0,
+    });
+}
+const bodies = [];
+{
+    let n = 0;
+    for (const k of kinds) for (let i = 0; i < k.count && n < MAX_TOYS; i++, n++) bodies.push(makeToy(k));
+}
 // blocks: rounded rectangular solids (dice, the card box, cards) share one set of collision code
 const isBlock = b => b.kind === 'die' || b.kind === 'cardbox' || b.kind === 'card';
 // toys picked up by a spot and left to hang from it (the rest are lifted by their middle)
 const hangs = b => b.kind === 'coin' || b.kind === 'cardbox' || b.kind === 'card';
-for (const b of bodies) Object.assign(b, {
-    r: 0, t: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0,
-    q: b.kind === 'coin' || b.kind === 'card' || b.kind === 'cardbox' ? (a => [Math.cos(a), 0, 0, Math.sin(a)])(Math.random() * 3) : randomQuat(),
-    held: null, seed: Math.random() * 50, im: 1, ia: 0, ib: 0, ax: [0, 0, 1], onFloor: true, floorJ: 0, h: 0, rr: 0,
-});
 // size of a toy seen from above (picking it up, the bubble, planar mode): a die's bounding sphere is much bigger
 const rad2D = b => isBlock(b) ? 0.88 * Math.hypot(b.he[0], b.he[1]) : b.r;
 
@@ -1668,9 +1747,9 @@ float gZ;   // distance into the box of the coin point being shaded
 varying vec2 vUV;
 varying vec2 vWorld;
 uniform float uMode, uPx, uSeed, uShadow;
-uniform vec4 uObj[16];    // x, y, z, radius (world px; z into the screen)
-uniform vec4 uObjB[16];   // kind (0 sphere, 1 coin), opacity
-uniform vec4 uObjC[16];   // coin axis
+uniform vec4 uObj[24];    // x, y, z, radius (world px; z into the screen)
+uniform vec4 uObjB[24];   // kind (0 sphere, 1 coin), opacity
+uniform vec4 uObjC[24];   // coin axis
 uniform float uCount, uSelf, uDepth, uRail, uSelfT;
 uniform vec4 uSelfPos;
 uniform float uSink;   // 0 on the felt, 1 fully down the hole
@@ -1699,7 +1778,7 @@ vec3 qInv(vec4 q, vec3 v){ vec3 u = -q.yzw; return v + 2.0 * cross(u, cross(u, v
 // March a ray from P toward the light; every toy can block it (soft edges from the light's size)
 float shadowVis(vec3 P){
     float v = 1.0;
-    for (int i = 0; i < 16; i++){
+    for (int i = 0; i < 24; i++){
         if (float(i) >= uCount) break;
         if (abs(float(i) - uSelf) < 0.5) continue;
         vec4 o = uObj[i]; vec4 ob = uObjB[i];
@@ -1802,6 +1881,30 @@ vec3 shadeGlass(vec2 uv, vec3 n, float z, float vis){
     vec3 back = (uFelt * 0.8 * (0.55 + 0.45 * vis) + vec3(caus)) * uTint;
     back *= mix(1.0, 0.35, pow(1.0 - z, 2.0));
     return acc * mix(vec3(1.0), uTint, 0.5) + tr * back;
+}
+
+// Translucent marble (mode 10): light scatters through it. Follow the view ray through the sphere; at each
+// step, light arrives from the light's side having crossed some of the material, which dims and colours it
+// (the colour uA is what survives). uB: denser, differently coloured clouds inside.
+vec3 shadeJelly(vec3 n, float vis){
+    vec3 d = refract(D0, n, 0.72);
+    float len = -2.0 * dot(n, d);
+    float dt = len / 16.0;
+    vec3 absorb = (1.0 - uA) * 5.0 + 0.06;   // per marble radius: colour comes from how far light travels inside
+    vec3 acc = vec3(0.0), tr = vec3(1.0);
+    for (int i = 0; i < 16; i++){
+        vec3 p = n + d * (dt * (float(i) + 0.5));
+        float cl = smoothstep(0.4, 0.75, fbm(uRot * p * 2.2 + uSeed));        // clouds
+        float sc = 1.6 * (1.0 + 3.0 * cl);                                    // scattering (almost no loss per bounce)
+        vec3 alb = mix(vec3(0.97), uB / max(max(uB.r, uB.g), max(uB.b, 0.05)), cl * 0.9);
+        float pl = dot(p, uL);
+        float toLight = -pl + sqrt(max(0.0, pl * pl - dot(p, p) + 1.0));       // material between here and the light
+        vec3 lightIn = exp(-(absorb + 0.35) * toLight) * (0.3 + 0.7 * vis);
+        float a = 1.0 - exp(-sc * dt);
+        acc += tr * a * alb * (lightIn * 1.9 + uA * 0.06);
+        tr *= exp(-(sc + absorb) * dt);
+    }
+    return acc + tr * uFelt * 0.5;   // whatever gets all the way through shows the felt behind
 }
 
 // side < 0: heads (flower), side > 0: tails (star)
@@ -2069,7 +2172,7 @@ vec4 shadeCard(vec2 uv){
 void main(){
     vec2 uv = vUV;
     float r2 = dot(uv, uv);
-    if (uMode > 8.5) {   // the card or its box
+    if (uMode > 8.5 && uMode < 9.5) {   // the card or its box
         if (dot(uv, uv) > 1.0) discard;
         vec4 dc = shadeCard(uv);
         if (dc.a <= 0.0) discard;
@@ -2077,7 +2180,7 @@ void main(){
         SET_DEPTH(gZ);
         return;
     }
-    if (uMode > 7.5) {   // a die
+    if (uMode > 7.5 && uMode < 8.5) {   // a die
         if (dot(uv, uv) > 1.0) discard;
         vec4 dc = shadeDie(uv);
         if (dc.a <= 0.0) discard;
@@ -2085,13 +2188,13 @@ void main(){
         SET_DEPTH(gZ);
         return;
     }
-    if (uMode > 6.5) {   // the felt: shadows + contact darkening
+    if (uMode > 6.5 && uMode < 7.5) {   // the felt: shadows + contact darkening
         vec2 w = vWorld;
         if (w.x < uRail || w.y < uRail || w.x > uRes.x - uRail || w.y > uRes.y - uRail) discard;
         vec3 P = vec3(w, uDepth);
         float v = shadowVis(P);
         float ao = 0.0;
-        for (int i = 0; i < 16; i++){
+        for (int i = 0; i < 24; i++){
             if (float(i) >= uCount) break;
             vec4 o = uObj[i];
             if (uObjB[i].x > 2.5) {
@@ -2116,7 +2219,7 @@ void main(){
     float rr = sqrt(r2);
     float edge = clamp((1.0 - rr) * uPx * 0.9, 0.0, 1.0);
     vec3 col;
-    if (uMode > 5.5) {
+    if (uMode > 5.5 && uMode < 6.5) {
         vec4 cc = shadeCoin(uv);
         if (cc.a <= 0.0) discard;
         gl_FragColor = vec4(cc.rgb * (1.0 - 0.85 * uSink) * cc.a, cc.a);
@@ -2131,7 +2234,9 @@ void main(){
         float vis = shadowVis(uSelfPos.xyz + n * (uSelfPos.w + 0.5));
         float ndl = max(dot(n, uL), 0.0) * vis;
         float spec = (pow(max(dot(refl, uL), 0.0), 220.0) * 3.0 + pow(max(dot(refl, uL), 0.0), 25.0) * 0.12) * vis;
-        if (uMode > 3.5) {
+        if (uMode > 9.5) {
+            col = shadeJelly(n, vis);
+        } else if (uMode > 3.5) {
             col = shadeGlass(uv, n, z, vis);
         } else if (uMode < 1.5) {
             float w = fbm(ob * 1.6 + uSeed);
@@ -2268,14 +2373,14 @@ function renderToys() {
     gl.uniform1f(U.uTime, performance.now() / 1000 % 1000);
 
     // all toys go to the shader so every pixel can trace toward the light
-    const objA = new Float32Array(64), objB = new Float32Array(64), objC = new Float32Array(64);
+    const objA = new Float32Array(4 * MAX_TOYS), objB = new Float32Array(4 * MAX_TOYS), objC = new Float32Array(4 * MAX_TOYS);
     bodies.forEach((b, i) => {
         objA.set([b.x, b.y, b.z, b.r], i * 4);
-        const glass = b.look.mode === 4 || b.look.mode === 5;
+        const glass = b.look.mode === 4 || b.look.mode === 5 || b.look.mode === 10;
         if (b.kind === 'die') { objC.set(b.q, i * 4); objB.set([2, 0.95, b.h - b.rr, b.rr], i * 4); return; }
         if (isBlock(b)) { objC.set(b.q, i * 4); objB.set([3, b.he[0], b.he[1], b.he[2]], i * 4); return; }
         objC.set([b.ax[0], b.ax[1], b.ax[2], b.t], i * 4);
-        objB.set([b.kind === 'coin' ? 1 : 0, glass ? 0.55 : 0.92, 0, 0], i * 4);
+        objB.set([b.kind === 'coin' ? 1 : 0, b.look.mode === 10 ? 0.75 : glass ? 0.55 : 0.92, 0, 0], i * 4);
     });
     gl.uniform4fv(U.uObj, objA); gl.uniform4fv(U.uObjB, objB); gl.uniform4fv(U.uObjC, objC);
     gl.uniform1f(U.uCount, bodies.length);
@@ -2651,6 +2756,142 @@ refreshAxes();
 menu.querySelectorAll('.seg button[data-mode]').forEach(btn => btn.addEventListener('click', () => {
     setMode(btn.dataset.mode === 'planar'); refreshMenu(); saveSettings();
 }));
+// =====================================================================
+//  TOYS MENU: how many of each kind are in the box, and your own variants
+// =====================================================================
+const totalToys = () => kinds.reduce((n, k) => n + k.count, 0);
+const instancesOf = id => [...bodies, ...fallen].filter(b => b.variant === id);
+function freeSpot(r) {   // the most open place on the felt (never over the hole)
+    let best = -Infinity, bx = W / 2, by = H / 2;
+    for (let tries = 0; tries < 300; tries++) {
+        const x = RAIL + r + Math.random() * (W - 2 * RAIL - 2 * r);
+        const y = RAIL + r + Math.random() * Math.max(1, H - 2 * RAIL - 2 * r);
+        let clear = Math.hypot(hole.x - x, hole.y - y) - hole.r - r - 20;
+        for (const o of bodies) clear = Math.min(clear, Math.hypot(o.x - x, o.y - y) - rad2D(o) - r);
+        if (clear > best) { best = clear; bx = x; by = y; }
+        if (clear > 10) break;
+    }
+    return [bx, by];
+}
+function removeToy(b) {
+    let i = fallen.indexOf(b);
+    if (i >= 0) { fallen.splice(i, 1); return; }
+    i = bodies.indexOf(b);
+    if (i >= 0) bodies.splice(i, 1);
+    for (const st of pointers.values()) if (st.body === b) st.body = null;
+    for (let j = sinking.length - 1; j >= 0; j--) if (sinking[j].b === b) sinking.splice(j, 1);
+}
+// make the box match the counts: extra toys leave (fallen ones first, never one in your hand);
+// new ones pop in at an open spot, like toys coming back out of the hole
+function syncToys() {
+    for (const k of kinds) {
+        const have = instancesOf(k.id);
+        let extra = have.length - k.count;
+        for (const b of [...have.filter(b => fallen.includes(b)), ...have.filter(b => bodies.includes(b) && !b.held).reverse()]) {
+            if (extra <= 0) break;
+            removeToy(b); extra--;
+        }
+        for (let n = have.length; n < k.count && bodies.length + fallen.length < MAX_TOYS; n++) {
+            const b = makeToy(k);
+            fallen.unshift(b);
+            applySize();
+            const [x, y] = freeSpot(rad2D(b));
+            popBack(x, y);
+        }
+    }
+    applySize();
+}
+// a kind's colours or size changed: restyle the toys of that kind in place
+function refreshKind(k) {
+    for (const b of instancesOf(k.id)) {
+        const n = makeToy(k);
+        b.look = n.look; b.m = n.m;
+        if (n.size) { b.size = n.size; b.rrRel = n.rrRel; }
+        else b.rel = b.kind === 'marble' ? b.rel / b.sz * n.sz : n.rel;   // (marbles keep their small random size difference)
+        b.sz = n.sz;
+        b.asleep = false; b.slow = 0;
+    }
+    applySize(); settle(6);
+}
+const toHex = c => '#' + c.map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
+const fromHex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+const swatch = k => {
+    const a = toHex(k.look.a), b = toHex(k.look.b || k.look.a);
+    return k.type === 'coin' ? `radial-gradient(circle at 35% 35%, ${toHex(lighter(k.look.a))}, ${a})` : `linear-gradient(135deg, ${a} 50%, ${b} 50%)`;
+};
+let editing = null;   // id of the kind whose editor is open
+const toysPage = document.getElementById('toys-page'), settingsPage = document.getElementById('settings-page');
+function showToysPage(on) {
+    toysPage.hidden = !on; settingsPage.hidden = on;
+    document.getElementById('menu-title').innerText = on ? '⠿ Toys' : '⠿ Settings';
+    if (on) renderToysMenu();
+    menu.scrollTop = 0;
+}
+function renderToysMenu() {
+    document.getElementById('toys-total').innerText = `${totalToys()}`;
+    if (toysPage.hidden) return;
+    const full = totalToys() >= MAX_TOYS;
+    let h = `<div class="toys-top"><button data-act="back">‹ Settings</button><span>${totalToys()} of ${MAX_TOYS} toys</span>
+        <button data-act="reset" title="Back to one of each built-in toy">Reset</button></div>`;
+    for (const [type, info] of Object.entries(TYPE_INFO)) {
+        const list = kinds.filter(k => k.type === type);
+        h += `<div class="toys-group">${info.label} · ${list.reduce((n, k) => n + k.count, 0)}</div>`;
+        for (const k of list) {
+            h += `<div class="toy-row"><span class="sw${type === 'card' || type === 'cardbox' || type === 'die' ? ' sq' : ''}" style="background:${swatch(k)}"></span>
+                <span class="nm">${k.name.replace(/</g, '&lt;')}</span>
+                <button data-act="minus" data-id="${k.id}" ${k.count ? '' : 'disabled'} aria-label="One less">−</button><b>${k.count}</b>
+                <button data-act="plus" data-id="${k.id}" ${full ? 'disabled' : ''} aria-label="One more">+</button>
+                <button data-act="edit" data-id="${k.id}" class="${editing === k.id ? 'on' : ''}" aria-label="Change">✎</button></div>`;
+            if (editing !== k.id) continue;
+            h += `<div class="toy-edit">`;
+            if (k.builtin) h += `<span>A built-in toy: make a copy to change its colours or size.</span>`;
+            else {
+                h += `<label>Name <input type="text" data-act="name" data-id="${k.id}" value="${k.name.replace(/"/g, '&quot;')}" maxlength="24"></label>`;
+                for (const [key, label] of Object.entries(info.colors))
+                    h += `<label>${label} <input type="color" data-act="color" data-key="${key}" data-id="${k.id}" value="${toHex(k.look[key])}"></label>`;
+                h += `<label>Size <b>${Math.round(k.size * 100)}%</b></label>
+                    <input type="range" min="60" max="140" step="5" value="${Math.round(k.size * 100)}" data-act="size" data-id="${k.id}">`;
+            }
+            h += `<div class="acts"><button data-act="copy" data-id="${k.id}">Make a copy</button>${k.builtin ? '' : `<button data-act="delete" data-id="${k.id}">Delete</button>`}</div></div>`;
+        }
+    }
+    toysPage.innerHTML = h;
+}
+function toysChanged() { syncToys(); saveKinds(); renderToysMenu(); }
+toysPage.addEventListener('click', (e) => {
+    const el = e.target.closest('button'); if (!el) return;
+    const k = kindOf(el.dataset.id), act = el.dataset.act;
+    if (act === 'back') showToysPage(false);
+    else if (act === 'reset') { for (const q of kinds) q.count = q.builtin ? 1 : 0; editing = null; toysChanged(); }
+    else if (act === 'minus' && k.count > 0) { k.count--; toysChanged(); }
+    else if (act === 'plus' && totalToys() < MAX_TOYS) { k.count++; toysChanged(); }
+    else if (act === 'edit') { editing = editing === k.id ? null : k.id; renderToysMenu(); }
+    else if (act === 'copy') {
+        const c = { id: 'v' + Date.now().toString(36), type: k.type, name: (k.name + ' copy').slice(0, 24),
+            look: JSON.parse(JSON.stringify(k.look)), size: k.size, count: totalToys() < MAX_TOYS ? 1 : 0, builtin: false };
+        kinds.splice(kinds.indexOf(k) + 1, 0, c);
+        editing = c.id; toysChanged();
+    }
+    else if (act === 'delete') {
+        k.count = 0; syncToys();
+        kinds.splice(kinds.indexOf(k), 1);
+        editing = null; saveKinds(); renderToysMenu();
+    }
+});
+toysPage.addEventListener('input', (e) => {
+    const el = e.target, k = kindOf(el.dataset.id);
+    if (!k || k.builtin) return;
+    if (el.dataset.act === 'name') { k.name = el.value || 'Toy'; saveKinds(); return; }   // (no redraw while typing)
+    if (el.dataset.act === 'color') k.look[el.dataset.key] = fromHex(el.value);
+    if (el.dataset.act === 'size') { k.size = el.value / 100; el.previousElementSibling.querySelector('b').innerText = el.value + '%'; }
+    refreshKind(k); saveKinds();
+    const sw = el.closest('.toy-edit').previousElementSibling.querySelector('.sw'); if (sw) sw.style.background = swatch(k);
+});
+toysPage.addEventListener('change', (e) => { if (e.target.dataset.act === 'name') renderToysMenu(); });
+document.getElementById('toys-open').addEventListener('click', () => showToysPage(true));
+for (const id of ['menu-x', 'menu-close']) document.getElementById(id).addEventListener('click', () => showToysPage(false));
+renderToysMenu();
+
 // Offline copy: sw.js serves the live site when it can be reached and the last saved copy when not,
 // marking the saved copy (window.__offlineCopy) so it can say so. Never silent: a badge shows while offline.
 const OFFLINE = window.__offlineCopy || null;

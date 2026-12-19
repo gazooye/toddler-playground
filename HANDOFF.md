@@ -2,7 +2,7 @@
 
 A single-file web toy (`index.html`) for a 1-year-old: a phone-sized "box" of marbles and coins on green felt that reacts to tilting and shaking the phone. Goal: calm, tactile, short sessions — not a screen-time hook.
 
-Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v31**.
+Everything lives in **one self-contained `index.html`** (no build, no libraries). Current version: **v32**.
 
 **Live at https://gazooye.github.io/toddler-playground/** (GitHub Pages, main / root). The user asked: end every update with this URL and the version to check in ⚙. The version shows at the bottom of the ⚙ menu (`APP_VERSION` / `APP_DATE` near the top of the script): **bump them with every change** so it's easy to check which build a device is running.
 
@@ -95,3 +95,9 @@ Headless Chrome via Playwright with SwiftShader WebGL (`--use-gl=angle --use-ang
 
 ## v31
 - Fast toys landed dead on walls/felt (no bounce at any setting; e.g. phone upright, a marble falling onto the bottom border at ~2600 px/s). Cause: contacts were only looked for within MARGIN = 2 px, so a toy moving more than that per step reached the wall with no contact in place; project() then pushed it out and the "pushed against our motion" rule dropped its speed. Fix: MARGIN = 2 + min(fastest speed × h × 1.2, 60) for the solver's contact pass. Measured: 70% → 68% rebound, 100% → back to the starting height.
+
+## v32
+- **Translucent marble** (shader mode 10, shadeJelly): 16 steps along the view ray through the sphere; at each, light arrives through the material toward the light (analytic sphere distance), absorbed per channel by (1 - colour) x 5 per radius, so colour deepens with depth; uB = colour of denser inner clouds (fbm). Shadow opacity 0.75. Mode dispatch in main() now uses exact ranges.
+- **Toys menu** (Settings > Toys in the box): kinds = BUILTIN_KINDS (fixed) + your variants (copies with name, 1-2 colours per TYPE_INFO, size 60-140%), each with a count. Saved in localStorage toddlerPlayground.toys ({variants, counts}). makeToy(kind) builds a toy (b.variant = kind id); syncToys() makes the box match the counts (extra toys leave: fallen first, never a held one; new ones pop in at freeSpot via popBack); refreshKind() restyles toys of an edited kind in place. Reset = one of each built-in, variants kept at 0.
+- **MAX_TOYS = 24** (shader arrays uObj/uObjB/uObjC[24]; loops stop at uCount).
+- Test layout note: t19 SETUP now has 9 marble spots.
